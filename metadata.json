@@ -1,0 +1,6 @@
+{
+  "name": "Pocket PDF Tools",
+  "description": "Offline-first PDF viewer, editor, scanner, OCR, and document organizer with optional rewarded batch tools.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

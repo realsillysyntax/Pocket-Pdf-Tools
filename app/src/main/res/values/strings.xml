@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Pocket PDF Tools</string>
+    <string name="privacy_policy_url" translatable="false">https://sites.google.com/view/edgar-works-pocket-pdf-tools/home</string>
+    <string name="google_ads_privacy_url" translatable="false">https://policies.google.com/technologies/ads</string>
+</resources>

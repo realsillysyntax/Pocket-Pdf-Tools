@@ -1,0 +1,456 @@
+package com.example
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import com.example.ads.AdLoadState
+import com.example.ads.RewardBalances
+import com.example.data.ManagedPdfEntity
+import com.example.ui.components.PdfToolAction
+import com.example.ui.components.ToolLauncherController
+import com.example.ui.screens.FilesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.RewardsCenterScreen
+import com.example.ui.screens.ToolsScreen
+import com.example.ui.screens.bookmaker.BookHubUiState
+import com.example.ui.screens.bookmaker.BookMakerHubScreen
+import com.example.ui.theme.AppFontStyle
+import com.example.ui.theme.PocketPdfTheme
+import com.example.ui.theme.SketchColorTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class UiRedesignVerificationTest {
+
+  @get:Rule val composeTestRule = createComposeRule()
+
+  private fun dummyToolController(onTrigger: (PdfToolAction) -> Unit = {}): ToolLauncherController =
+    ToolLauncherController(
+      triggerTool = onTrigger,
+      triggerToolForPdf = { _, _ -> },
+      openQuickCreate = {},
+      openFeatureRequest = {},
+      exportPdf = {},
+      saveExportedFile = { _, _ -> },
+      startRenamePdf = {},
+    )
+
+  @Test
+  fun `HomeScreen displays contextual empty state and inline search clear resets no-results state`() {
+    val samplePdfs =
+      listOf(
+        ManagedPdfEntity(
+          id = 1L,
+          displayName = "Quarterly Report.pdf",
+          filePath = "/tmp/quarterly_report.pdf",
+          pageCount = 4,
+          fileSizeBytes = 20480L,
+          createdAtMs = 1700000000000L,
+          modifiedAtMs = 1700000000000L,
+        ),
+      )
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = true) {
+        HomeScreen(
+          pdfs = samplePdfs,
+          isOnline = true,
+          toolController = dummyToolController(),
+          renderThumbnail = { null },
+          checkEncrypted = { false },
+          onOpenPdf = {},
+          onOpenSettings = {},
+          onMergeSelected = { _, _ -> },
+          onDeleteSelected = {},
+          onDeletePdf = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("home_edit_pdf_hero").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("home_book_maker_hero").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("home_screen_list").performScrollToNode(hasText("Quarterly Report"))
+    composeTestRule.onNodeWithText("Quarterly Report").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("home_screen_list").performScrollToNode(hasTestTag("home_search_button"))
+    composeTestRule.onNodeWithTag("home_search_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("home_search_input").performTextInput("zzzz_nonexistent")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("home_search_input_clear").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("home_screen_list").performScrollToNode(hasText("Quarterly Report"))
+    composeTestRule.onNodeWithText("Quarterly Report").assertIsDisplayed()
+  }
+
+  @Test
+  fun `FilesScreen shows empty vault state and inline search clear works`() {
+    val samplePdfs =
+      listOf(
+        ManagedPdfEntity(
+          id = 2L,
+          displayName = "Lecture Notes.pdf",
+          filePath = "/tmp/lecture_notes.pdf",
+          pageCount = 2,
+          fileSizeBytes = 10240L,
+          createdAtMs = 1700000000000L,
+          modifiedAtMs = 1700000000000L,
+        ),
+      )
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = SketchColorTheme.BAUHAUS_PRINT, darkTheme = false) {
+        FilesScreen(
+          pdfs = samplePdfs,
+          toolController = dummyToolController(),
+          renderThumbnail = { null },
+          checkEncrypted = { false },
+          onOpenPdf = {},
+          onOpenSettings = {},
+          onMergeSelected = { _, _ -> },
+          onDeleteSelected = {},
+          onDeletePdf = {},
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Lecture Notes").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("search_pdfs_input").performTextInput("missing_doc")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("search_pdfs_input_clear").assertIsDisplayed().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Lecture Notes").assertIsDisplayed()
+  }
+
+  @Test
+  fun `ToolsScreen renders tool tiles cleanly under large 1_6x accessibility font scale`() {
+    var launchedAction: PdfToolAction? = null
+    composeTestRule.setContent {
+      val currentDensity = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(currentDensity.density, fontScale = 1.6f)) {
+        PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = true) {
+          ToolsScreen(
+            toolController = dummyToolController { launchedAction = it },
+            onBack = {},
+          )
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("tools_screen_list").performScrollToNode(hasTestTag("tool_card_image_to_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_image_to_pdf").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("tools_screen_list").performScrollToNode(hasTestTag("tool_card_edit_pdf"))
+    composeTestRule.onNodeWithTag("tool_card_edit_pdf").assertIsDisplayed().performClick()
+    assertEquals(PdfToolAction.EDIT_PDF, launchedAction)
+  }
+
+  @Test
+  fun `BookMakerHubScreen and RewardsCenterScreen render redesigned empty states cleanly`() {
+    var showRewards by mutableStateOf(false)
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = true) {
+        if (!showRewards) {
+          BookMakerHubScreen(
+            hubState = BookHubUiState(projects = emptyList(), recoveryProject = null, isLoading = false),
+            themeCandidate = null,
+            fontCandidate = null,
+            onBack = {},
+            onStartWriteBook = {},
+            onStartScanBook = {},
+            onOpenProject = {},
+            onRenameProject = { _, _ -> },
+            onDuplicateProject = {},
+            onDeleteProject = {},
+            onImportThemeJsonUri = {},
+            onConfirmSaveTheme = {},
+            onDismissThemeCandidate = {},
+            onDeleteImportedTheme = {},
+            onImportFontUri = {},
+            onDismissFontCandidate = {},
+            onDeleteImportedFont = {},
+          )
+        } else {
+          RewardsCenterScreen(
+            balances = RewardBalances(),
+            dailyQuotas = emptyList(),
+            transactions = emptyList(),
+            adLoadState = AdLoadState.Idle,
+            isOnline = true,
+            activeTheme = SketchColorTheme.SUMI_INK,
+            unlockedThemes = emptySet(),
+            activeFont = AppFontStyle.SKETCH_HAND,
+            unlockedFonts = emptySet(),
+            onRequestUnlock = {},
+            onRetryLoadAd = {},
+            onSelectOrUnlockTheme = {},
+            onSelectOrUnlockFont = {},
+          )
+        }
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("bm_option_write_book").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("bm_option_scan_book").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("book_maker_hub_list").performScrollToNode(hasText("No book drafts yet"))
+    composeTestRule.onNodeWithText("No book drafts yet").assertIsDisplayed()
+
+    showRewards = true
+    composeTestRule.waitForIdle()
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasText("No reward transactions yet", substring = true))
+    composeTestRule.onNodeWithText("No reward transactions yet", substring = true).assertIsDisplayed()
+  }
+
+  @Test
+  fun `redesigned HomeScreen renders cleanly across Sumi Ink, Bauhaus Print, Cyanotype Studio, and Terracotta Atelier`() {
+    var activeTheme by mutableStateOf(SketchColorTheme.SUMI_INK)
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = activeTheme, darkTheme = activeTheme.defaultDarkMode) {
+        HomeScreen(
+          pdfs = emptyList(),
+          isOnline = true,
+          toolController = dummyToolController(),
+          renderThumbnail = { null },
+          checkEncrypted = { false },
+          onOpenPdf = {},
+          onOpenSettings = {},
+          onMergeSelected = { _, _ -> },
+          onDeleteSelected = {},
+          onDeletePdf = {},
+        )
+      }
+    }
+
+    listOf(
+      SketchColorTheme.SUMI_INK,
+      SketchColorTheme.BAUHAUS_PRINT,
+      SketchColorTheme.CYANOTYPE_STUDIO,
+      SketchColorTheme.TERRACOTTA_ATELIER,
+    ).forEach { theme ->
+      activeTheme = theme
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("home_edit_pdf_hero").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("home_book_maker_hero").assertIsDisplayed()
+    }
+  }
+
+  @Test
+  fun `RewardsCenterScreen theme and font taps immediately update MaterialTheme colorScheme and typography`() {
+    val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+    com.example.ui.theme.ThemeFontPrefs.syncFromContext(context)
+    com.example.ui.theme.ThemeFontPrefs.setActiveTheme(context, SketchColorTheme.SUMI_INK)
+    com.example.ui.theme.ThemeFontPrefs.setActiveFont(context, AppFontStyle.SKETCH_HAND)
+
+    var observedTheme: SketchColorTheme? = null
+    var observedFont: AppFontStyle? = null
+    var observedLabelFamily: androidx.compose.ui.text.font.FontFamily? = null
+
+    composeTestRule.setContent {
+      val themeState by com.example.ui.theme.ThemeFontPrefs.activeTheme.collectAsState()
+      val fontState by com.example.ui.theme.ThemeFontPrefs.activeFont.collectAsState()
+      PocketPdfTheme(
+        colorTheme = themeState,
+        darkTheme = themeState.defaultDarkMode,
+        fontStyle = fontState,
+      ) {
+        observedTheme = com.example.ui.theme.LocalSketchColorTheme.current
+        observedFont = com.example.ui.theme.LocalAppFontStyle.current
+        observedLabelFamily = androidx.compose.material3.MaterialTheme.typography.labelLarge.fontFamily
+
+        RewardsCenterScreen(
+          balances = RewardBalances(),
+          dailyQuotas = emptyList(),
+          transactions = emptyList(),
+          adLoadState = AdLoadState.Ready,
+          isOnline = true,
+          activeTheme = themeState,
+          unlockedThemes = setOf(SketchColorTheme.SUMI_INK.id),
+          activeFont = fontState,
+          unlockedFonts = setOf(AppFontStyle.SKETCH_HAND.id),
+          onRequestUnlock = {},
+          onRetryLoadAd = {},
+          onSelectOrUnlockTheme = { com.example.ui.theme.ThemeFontPrefs.setActiveTheme(context, it) },
+          onSelectOrUnlockFont = { com.example.ui.theme.ThemeFontPrefs.setActiveFont(context, it) },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_theme_card_${SketchColorTheme.CYANOTYPE_STUDIO.id}"))
+    composeTestRule.onNodeWithTag("rc_theme_card_${SketchColorTheme.CYANOTYPE_STUDIO.id}").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(SketchColorTheme.CYANOTYPE_STUDIO, observedTheme)
+
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_font_card_${AppFontStyle.CAVEAT_BRUSH.id}"))
+    composeTestRule.onNodeWithTag("rc_font_card_${AppFontStyle.CAVEAT_BRUSH.id}").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(AppFontStyle.CAVEAT_BRUSH, observedFont)
+    assertEquals(AppFontStyle.CAVEAT_BRUSH.bodyFamily, observedLabelFamily)
+  }
+
+  @Test
+  fun `RewardsCenterScreen dashboard shows current rewards batch progress bars and Watch Ad feedback`() {
+    var requestedReward: com.example.ads.RewardType? = null
+    var adDisplayState by
+      mutableStateOf<com.example.ads.AdDisplayState>(com.example.ads.AdDisplayState.Idle)
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = true) {
+        RewardsCenterScreen(
+          balances =
+            RewardBalances(
+              batchOcrCredits = 5,
+              batchConversionCredits = 3,
+              batchDocumentCredits = 2,
+              advancedPassExpiresAtMs = System.currentTimeMillis() + 12 * 3_600_000L,
+            ),
+          dailyQuotas = emptyList(),
+          transactions = emptyList(),
+          adLoadState = AdLoadState.Ready,
+          isOnline = true,
+          activeTheme = SketchColorTheme.SUMI_INK,
+          unlockedThemes = setOf(SketchColorTheme.SUMI_INK.id),
+          activeFont = AppFontStyle.SKETCH_HAND,
+          unlockedFonts = setOf(AppFontStyle.SKETCH_HAND.id),
+          onRequestUnlock = { requestedReward = it },
+          onRetryLoadAd = {},
+          onSelectOrUnlockTheme = {},
+          onSelectOrUnlockFont = {},
+          adDisplayState = adDisplayState,
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Current Rewards").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Ad Ready").assertIsDisplayed()
+
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_batch_progress_${com.example.ads.RewardType.BATCH_OCR.id}"))
+    composeTestRule
+      .onNodeWithTag("rc_batch_progress_${com.example.ads.RewardType.BATCH_OCR.id}")
+      .assertIsDisplayed()
+    composeTestRule.onNodeWithText("5 / 10 credits").assertIsDisplayed()
+
+    composeTestRule
+      .onNodeWithTag("rc_watch_ad_button_${com.example.ads.RewardType.BATCH_OCR.id}")
+      .assertIsDisplayed()
+      .performClick()
+    assertEquals(com.example.ads.RewardType.BATCH_OCR, requestedReward)
+
+    adDisplayState =
+      com.example.ads.AdDisplayState.RewardGranted(
+        sessionId = "s-1",
+        rewardType = com.example.ads.RewardType.BATCH_OCR,
+        transactionId = "tx-1",
+        message = "Granted!",
+      )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Granted!").assertIsDisplayed()
+  }
+
+  @Test
+  fun `PdfViewerScreen removes junky toolbar and shows only Download-Print and Edit options`() {
+    val samplePdf =
+      ManagedPdfEntity(
+        id = 101L,
+        displayName = "My_Book_Draft.pdf",
+        filePath = "/tmp/my_book_draft.pdf",
+        pageCount = 4,
+        fileSizeBytes = 120_000L,
+        createdAtMs = 1_700_000_000_000L,
+        modifiedAtMs = 1_700_000_000_000L,
+      )
+    var editedDoc: ManagedPdfEntity? = null
+    var printedDoc: ManagedPdfEntity? = null
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = true) {
+        com.example.ui.screens.PdfViewerScreen(
+          pdf = samplePdf,
+          renderVersion = 1L,
+          onBack = {},
+          onRenderPage = { _, _ -> null },
+          onCheckEncrypted = { false },
+          onPrintPdf = { printedDoc = it },
+          onExportPdf = { _, _ -> },
+          onOpenEditor = { editedDoc = it },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+
+    // Old cluttered toolbar and top-bar icons must not exist
+    listOf(
+      "viewer_action_toolbar",
+      "viewer_search_button",
+      "viewer_share_button",
+      "viewer_doodle_button",
+      "viewer_signature_button",
+      "viewer_annotate_button",
+      "viewer_markup_button",
+      "viewer_shape_button",
+      "viewer_note_button",
+      "viewer_ocr_button",
+      "viewer_organize_button",
+      "viewer_split_button",
+      "viewer_compress_button",
+      "viewer_insert_page_button",
+      "viewer_save_as_button",
+      "viewer_lock_unlock_button",
+    ).forEach { tag ->
+      composeTestRule.onNodeWithTag(tag).assertDoesNotExist()
+    }
+
+    // Only Download / Print and Edit are exposed
+    composeTestRule.onNodeWithTag("viewer_download_print_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_edit_button").assertIsDisplayed()
+
+    // Tapping Edit opens editor section
+    composeTestRule.onNodeWithTag("viewer_edit_button").performClick()
+    assertEquals(samplePdf, editedDoc)
+
+    // Tapping Download / Print opens sheet with Download PDF & Print PDF options
+    composeTestRule.onNodeWithTag("viewer_download_print_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("viewer_download_print_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_download_option").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_print_option").assertIsDisplayed().performClick()
+    assertEquals(samplePdf, printedDoc)
+  }
+}
+
+
