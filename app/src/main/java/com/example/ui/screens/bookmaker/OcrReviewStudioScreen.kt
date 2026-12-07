@@ -252,7 +252,7 @@ fun OcrReviewStudioScreen(
                   modifier = Modifier.fillMaxWidth(),
                 ) {
                   Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Uncertain / Low-Confidence Spans (${page.uncertainSpans.size}):", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                    Text("Low-Confidence Words (${page.uncertainSpans.size}):", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                     Text(page.uncertainSpans.joinToString("  •  "), style = MaterialTheme.typography.bodySmall)
                   }
                 }

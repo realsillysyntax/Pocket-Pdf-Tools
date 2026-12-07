@@ -1,7 +1,6 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.compositionLocalOf
@@ -364,33 +363,33 @@ fun identityForBuiltIn(
         atmosphereTag = theme.atmosphereTag,
         isDark = isDark,
         cardBorderMode = ThemeCardBorderMode.BAUHAUS_GRID,
-        cardCornerRadius = 8.dp,
-        cardStrokeWidth = 1.4.dp,
-        cardShadowOffset = 2.4.dp,
-        cardElevationDp = 1.dp,
+        cardCornerRadius = 12.dp,
+        cardStrokeWidth = 1.dp,
+        cardShadowOffset = 0.dp,
+        cardElevationDp = 2.dp,
         cardWobbleDp = 0.dp,
-        glowColor = Color(0xFF1D4ED8),
-        glowAlpha = 0.0f,
-        accentRimColor = if (isDark) Color(0xFF7CA6FF) else Color(0xFF1D4ED8),
+        glowColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+        glowAlpha = 0.06f,
+        accentRimColor = if (isDark) Color(0xFF334155) else Color(0xFFCBD5E1),
         buttonStyleMode = ThemeButtonStyleMode.BAUHAUS_BLOCK,
-        buttonShape = RoundedCornerShape(6.dp),
-        cardShape = RoundedCornerShape(8.dp),
-        badgeRadius = 4.dp,
+        buttonShape = RoundedCornerShape(10.dp),
+        cardShape = RoundedCornerShape(12.dp),
+        badgeRadius = 8.dp,
         badgeTiltDegrees = 0f,
         dividerMode = ThemeDividerMode.ARCHITECTURAL_RULE,
         defaultBgMode = ThemeBackgroundMode.TEXTURED,
         textureKind = BackgroundTextureKind.SWISS_GRID,
-        gradientTop = if (isDark) Color(0xFF14161A) else Color(0xFFFAF8F3),
-        gradientBottom = if (isDark) Color(0xFF0E1014) else Color(0xFFF1EEE6),
-        textureTint = if (isDark) Color(0xFF64748B) else Color(0xFF475569),
-        textureAlpha = if (isDark) 0.11f else 0.09f,
-        heroAccentColor = if (isDark) Color(0xFF2563EB) else Color(0xFF1D4ED8),
+        gradientTop = if (isDark) Color(0xFF0D121C) else Color(0xFFFAFBFD),
+        gradientBottom = if (isDark) Color(0xFF080B12) else Color(0xFFF1F5F9),
+        textureTint = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+        textureAlpha = 0.03f,
+        heroAccentColor = if (isDark) Color(0xFF3B82F6) else Color(0xFF1D4ED8),
         onHeroAccentColor = Color.White,
-        badgeHighlightColor = if (isDark) Color(0xFF47211F) else Color(0xFFFEE4E2),
-        onBadgeHighlightColor = if (isDark) Color(0xFFFDE4E2) else Color(0xFF7A1718),
-        fabContainerColor = if (isDark) Color(0xFF7CA6FF) else Color(0xFF1D4ED8),
-        fabContentColor = if (isDark) Color(0xFF061844) else Color.White,
-        fabBorderColor = if (isDark) Color(0xFFD4D4D8) else Color(0xFF18181B),
+        badgeHighlightColor = if (isDark) Color(0xFF172554) else Color(0xFFDBEAFE),
+        onBadgeHighlightColor = if (isDark) Color(0xFFDBEAFE) else Color(0xFF1E3A8A),
+        fabContainerColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF1D4ED8),
+        fabContentColor = if (isDark) Color(0xFF06183A) else Color.White,
+        fabBorderColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF1E40AF),
         fabIsWobbly = false,
         useSketchProgressBar = false,
         motionProfile = motionProfileForMode(ThemeCardBorderMode.BAUHAUS_GRID),
@@ -444,35 +443,35 @@ fun identityForBuiltIn(
         atmosphereTag = theme.atmosphereTag,
         isDark = isDark,
         cardBorderMode = ThemeCardBorderMode.HAND_INKED_SKETCH,
-        cardCornerRadius = 15.dp,
-        cardStrokeWidth = 1.65.dp,
-        cardShadowOffset = 3.0.dp,
+        cardCornerRadius = 16.dp,
+        cardStrokeWidth = 1.dp,
+        cardShadowOffset = 0.dp,
         cardElevationDp = 2.dp,
-        cardWobbleDp = 1.5.dp,
-        glowColor = Color(0xFFB44329),
-        glowAlpha = 0.0f,
+        cardWobbleDp = 0.dp,
+        glowColor = if (isDark) InkCoralDark else InkCrimsonLight,
+        glowAlpha = 0.05f,
         accentRimColor = if (isDark) ChalkStrokeDark else InkStrokeLight,
         buttonStyleMode = ThemeButtonStyleMode.LETTERPRESS_INK,
-        buttonShape = RoundedCornerShape(11.dp),
-        cardShape = RoundedCornerShape(15.dp),
-        badgeRadius = 9.dp,
-        badgeTiltDegrees = -1.5f,
+        buttonShape = RoundedCornerShape(12.dp),
+        cardShape = RoundedCornerShape(16.dp),
+        badgeRadius = 8.dp,
+        badgeTiltDegrees = 0f,
         dividerMode = ThemeDividerMode.INK_WAVE,
         defaultBgMode = ThemeBackgroundMode.TEXTURED,
         textureKind = BackgroundTextureKind.SKETCH_PAPER,
-        gradientTop = if (isDark) SketchPadDark else SketchPaperLight,
-        gradientBottom = if (isDark) Color(0xFF130E0A) else Color(0xFFF2E5D0),
-        textureTint = if (isDark) ChalkLineDark else PencilLineLight,
-        textureAlpha = 0.45f,
-        heroAccentColor = if (isDark) Color(0xFFC44F33) else InkCrimsonLight,
-        onHeroAccentColor = Color(0xFFFFFDF9),
-        badgeHighlightColor = if (isDark) Color(0xFF47321C) else HighlighterYellow,
-        onBadgeHighlightColor = if (isDark) Color(0xFFFCEFD9) else Color(0xFF261B13),
-        fabContainerColor = LogoCrimson,
-        fabContentColor = Color.White,
-        fabBorderColor = if (isDark) ChalkStrokeDark else InkStrokeLight,
-        fabIsWobbly = true,
-        useSketchProgressBar = true,
+        gradientTop = if (isDark) Color(0xFF161412) else Color(0xFFFCFBF8),
+        gradientBottom = if (isDark) Color(0xFF0F0D0C) else Color(0xFFF4F0E8),
+        textureTint = if (isDark) Color(0xFFD6C2B0) else InkCrimsonLight,
+        textureAlpha = 0.035f,
+        heroAccentColor = if (isDark) Color(0xFFD9725B) else InkCrimsonLight,
+        onHeroAccentColor = Color.White,
+        badgeHighlightColor = if (isDark) InkSkyContainerDark else InkCrimsonContainerLight,
+        onBadgeHighlightColor = if (isDark) OnInkSkyContainerDark else OnInkCrimsonContainerLight,
+        fabContainerColor = if (isDark) InkCoralDark else InkCrimsonLight,
+        fabContentColor = if (isDark) OnInkCoralDark else Color.White,
+        fabBorderColor = if (isDark) ChalkStrokeDark else Color(0xFF7D2D20),
+        fabIsWobbly = false,
+        useSketchProgressBar = false,
         motionProfile = motionProfileForMode(ThemeCardBorderMode.HAND_INKED_SKETCH),
       )
 
@@ -484,33 +483,33 @@ fun identityForBuiltIn(
         atmosphereTag = theme.atmosphereTag,
         isDark = isDark,
         cardBorderMode = ThemeCardBorderMode.GOUACHE_FRAME,
-        cardCornerRadius = 14.dp,
-        cardStrokeWidth = 1.25.dp,
+        cardCornerRadius = 16.dp,
+        cardStrokeWidth = 1.dp,
         cardShadowOffset = 0.dp,
-        cardElevationDp = 4.dp,
+        cardElevationDp = 3.dp,
         cardWobbleDp = 0.dp,
-        glowColor = Color(0xFFE3B35A),
-        glowAlpha = 0.0f,
-        accentRimColor = if (isDark) Color(0xFFC99D4E) else Color(0xFF8A6114),
+        glowColor = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5),
+        glowAlpha = 0.09f,
+        accentRimColor = if (isDark) Color(0xFF3B465E) else Color(0xFFCBD5E1),
         buttonStyleMode = ThemeButtonStyleMode.GOUACHE_SOFT,
         buttonShape = RoundedCornerShape(12.dp),
-        cardShape = RoundedCornerShape(14.dp),
+        cardShape = RoundedCornerShape(16.dp),
         badgeRadius = 8.dp,
         badgeTiltDegrees = 0f,
         dividerMode = ThemeDividerMode.GALLERY_DOUBLE_RULE,
         defaultBgMode = ThemeBackgroundMode.TEXTURED,
         textureKind = BackgroundTextureKind.CANVAS_WEAVE,
-        gradientTop = if (isDark) Color(0xFF131822) else Color(0xFFF6F3EE),
-        gradientBottom = if (isDark) Color(0xFF0C1018) else Color(0xFFECE7DF),
-        textureTint = if (isDark) Color(0xFFE3B35A) else Color(0xFF6B5329),
-        textureAlpha = if (isDark) 0.09f else 0.08f,
-        heroAccentColor = if (isDark) Color(0xFFC29038) else Color(0xFF8A6114),
+        gradientTop = if (isDark) Color(0xFF0E121B) else Color(0xFFF9FAFD),
+        gradientBottom = if (isDark) Color(0xFF080A10) else Color(0xFFEEF1F8),
+        textureTint = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5),
+        textureAlpha = 0.03f,
+        heroAccentColor = if (isDark) Color(0xFF6366F1) else Color(0xFF4F46E5),
         onHeroAccentColor = Color.White,
-        badgeHighlightColor = if (isDark) Color(0xFF3A3120) else Color(0xFFF3E8CF),
-        onBadgeHighlightColor = if (isDark) Color(0xFFF7E7C4) else Color(0xFF382708),
-        fabContainerColor = if (isDark) Color(0xFFE3B35A) else Color(0xFF8A6114),
-        fabContentColor = if (isDark) Color(0xFF241703) else Color.White,
-        fabBorderColor = if (isDark) Color(0xFF83C2B2) else Color(0xFF543B0A),
+        badgeHighlightColor = if (isDark) Color(0xFF232A61) else Color(0xFFE0E7FF),
+        onBadgeHighlightColor = if (isDark) Color(0xFFE0E7FF) else Color(0xFF1E1B4B),
+        fabContainerColor = if (isDark) Color(0xFF818CF8) else Color(0xFF4F46E5),
+        fabContentColor = if (isDark) Color(0xFF0D1138) else Color.White,
+        fabBorderColor = if (isDark) Color(0xFFA5B4FC) else Color(0xFF3730A3),
         fabIsWobbly = false,
         useSketchProgressBar = false,
         motionProfile = motionProfileForMode(ThemeCardBorderMode.GOUACHE_FRAME),
@@ -524,33 +523,33 @@ fun identityForBuiltIn(
         atmosphereTag = theme.atmosphereTag,
         isDark = isDark,
         cardBorderMode = ThemeCardBorderMode.CYANOTYPE_PLATE,
-        cardCornerRadius = 6.dp,
-        cardStrokeWidth = 1.25.dp,
+        cardCornerRadius = 14.dp,
+        cardStrokeWidth = 1.dp,
         cardShadowOffset = 0.dp,
         cardElevationDp = 3.dp,
         cardWobbleDp = 0.dp,
-        glowColor = Color(0xFFBCE3FF),
-        glowAlpha = 0.0f,
-        accentRimColor = if (isDark) Color(0xFF9ED0FA) else Color(0xFF1D5B9E),
+        glowColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF0F4C81),
+        glowAlpha = 0.09f,
+        accentRimColor = if (isDark) Color(0xFF314669) else Color(0xFFC4D2E6),
         buttonStyleMode = ThemeButtonStyleMode.CYANOTYPE_DRAFT,
-        buttonShape = CutCornerShape(topStart = 7.dp, bottomEnd = 7.dp, topEnd = 2.dp, bottomStart = 2.dp),
-        cardShape = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 2.dp, bottomStart = 2.dp),
-        badgeRadius = 3.dp,
+        buttonShape = RoundedCornerShape(10.dp),
+        cardShape = RoundedCornerShape(14.dp),
+        badgeRadius = 8.dp,
         badgeTiltDegrees = 0f,
         dividerMode = ThemeDividerMode.DRAFTING_TICKS,
         defaultBgMode = ThemeBackgroundMode.TEXTURED,
         textureKind = BackgroundTextureKind.CYANOTYPE_PAPER,
-        gradientTop = if (isDark) Color(0xFF0D2442) else Color(0xFFEEF5FC),
-        gradientBottom = if (isDark) Color(0xFF08182E) else Color(0xFFE1EEF9),
-        textureTint = if (isDark) Color(0xFFBCE3FF) else Color(0xFF154B84),
-        textureAlpha = if (isDark) 0.14f else 0.10f,
-        heroAccentColor = if (isDark) Color(0xFF1E5D9E) else Color(0xFF154B84),
+        gradientTop = if (isDark) Color(0xFF0D1628) else Color(0xFFF8FAFD),
+        gradientBottom = if (isDark) Color(0xFF080E1B) else Color(0xFFEBF0F7),
+        textureTint = if (isDark) Color(0xFF60A5FA) else Color(0xFF0F4C81),
+        textureAlpha = 0.03f,
+        heroAccentColor = if (isDark) Color(0xFF2563EB) else Color(0xFF0F4C81),
         onHeroAccentColor = Color.White,
-        badgeHighlightColor = if (isDark) Color(0xFF183D6B) else Color(0xFFD6E9FA),
-        onBadgeHighlightColor = if (isDark) Color(0xFFE6F4FF) else Color(0xFF0B294A),
-        fabContainerColor = if (isDark) Color(0xFFBCE3FF) else Color(0xFF154B84),
-        fabContentColor = if (isDark) Color(0xFF06213D) else Color.White,
-        fabBorderColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF0C3057),
+        badgeHighlightColor = if (isDark) Color(0xFF17325C) else Color(0xFFDBEAFE),
+        onBadgeHighlightColor = if (isDark) Color(0xFFDBEAFE) else Color(0xFF0A2E52),
+        fabContainerColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF0F4C81),
+        fabContentColor = if (isDark) Color(0xFF071D3D) else Color.White,
+        fabBorderColor = if (isDark) Color(0xFF93C5FD) else Color(0xFF0A3257),
         fabIsWobbly = false,
         useSketchProgressBar = false,
         motionProfile = motionProfileForMode(ThemeCardBorderMode.CYANOTYPE_PLATE),
@@ -570,26 +569,22 @@ fun identityForCustom(
     ThemeCardBorderMode.fromNameOrLegacy(spec.cardStyle) ?: ThemeCardBorderMode.SUMI_WASH
   val bgMode = ThemeBackgroundMode.fromId(spec.backgroundMode)
   val isPlate = borderMode == ThemeCardBorderMode.CYANOTYPE_PLATE
-  val isSketch = borderMode == ThemeCardBorderMode.HAND_INKED_SKETCH
   val isBauhaus = borderMode == ThemeCardBorderMode.BAUHAUS_GRID
 
   val btnShape =
     when {
-      isPlate -> CutCornerShape(topStart = 7.dp, bottomEnd = 7.dp, topEnd = 2.dp, bottomStart = 2.dp)
-      isBauhaus -> RoundedCornerShape(6.dp)
+      isPlate || isBauhaus -> RoundedCornerShape(10.dp)
       borderMode == ThemeCardBorderMode.BOTANICAL_FOLIO -> RoundedCornerShape(18.dp)
-      else -> RoundedCornerShape(11.dp)
+      else -> RoundedCornerShape(12.dp)
     }
   val cr =
     when {
-      isPlate -> 6.dp
-      isBauhaus -> 8.dp
+      isBauhaus -> 12.dp
+      isPlate -> 14.dp
       borderMode == ThemeCardBorderMode.BOTANICAL_FOLIO -> 20.dp
-      else -> 14.dp
+      else -> 16.dp
     }
-  val crShape =
-    if (isPlate) CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 2.dp, bottomStart = 2.dp)
-    else RoundedCornerShape(cr)
+  val crShape = RoundedCornerShape(cr)
 
   return PocketThemeIdentity(
     themeId = spec.id,
@@ -600,13 +595,13 @@ fun identityForCustom(
     isCustomImported = true,
     cardBorderMode = borderMode,
     cardCornerRadius = cr,
-    cardStrokeWidth = if (isSketch) 1.6.dp else 1.2.dp,
-    cardShadowOffset = if (isSketch) 3.dp else if (isBauhaus) 2.2.dp else 0.dp,
+    cardStrokeWidth = 1.dp,
+    cardShadowOffset = 0.dp,
     cardElevationDp = 3.dp,
-    cardWobbleDp = if (isSketch) 1.4.dp else 0.dp,
+    cardWobbleDp = 0.dp,
     glowColor = primary,
-    glowAlpha = 0.0f,
-    accentRimColor = secondary.copy(alpha = 0.55f),
+    glowAlpha = 0.08f,
+    accentRimColor = secondary.copy(alpha = 0.45f),
     buttonStyleMode =
       when (borderMode) {
         ThemeCardBorderMode.CYANOTYPE_PLATE -> ThemeButtonStyleMode.CYANOTYPE_DRAFT
@@ -618,8 +613,8 @@ fun identityForCustom(
       },
     buttonShape = btnShape,
     cardShape = crShape,
-    badgeRadius = if (isPlate || isBauhaus) 4.dp else 10.dp,
-    badgeTiltDegrees = if (isSketch) -1.5f else 0f,
+    badgeRadius = 8.dp,
+    badgeTiltDegrees = 0f,
     dividerMode =
       when (borderMode) {
         ThemeCardBorderMode.CYANOTYPE_PLATE -> ThemeDividerMode.DRAFTING_TICKS
@@ -646,7 +641,7 @@ fun identityForCustom(
       blue = (bg.blue * 0.90f).coerceIn(0f, 1f),
     ),
     textureTint = primary,
-    textureAlpha = if (isDark) 0.12f else 0.09f,
+    textureAlpha = 0.04f,
     heroAccentColor = primary,
     onHeroAccentColor = onPrimary,
     badgeHighlightColor = secondary.copy(alpha = 0.22f),
@@ -654,8 +649,8 @@ fun identityForCustom(
     fabContainerColor = primary,
     fabContentColor = onPrimary,
     fabBorderColor = secondary,
-    fabIsWobbly = isSketch,
-    useSketchProgressBar = isSketch,
+    fabIsWobbly = false,
+    useSketchProgressBar = false,
     motionProfile = motionProfileForMode(borderMode),
   )
 }
@@ -664,20 +659,20 @@ fun shapesForIdentity(identity: PocketThemeIdentity): Shapes =
   when (identity.cardBorderMode) {
     ThemeCardBorderMode.CYANOTYPE_PLATE ->
       Shapes(
-        extraSmall = CutCornerShape(3.dp),
-        small = CutCornerShape(topStart = 6.dp, bottomEnd = 6.dp, topEnd = 2.dp, bottomStart = 2.dp),
-        medium = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 2.dp, bottomStart = 2.dp),
-        large = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 3.dp, bottomStart = 3.dp),
-        extraLarge = CutCornerShape(topStart = 16.dp, bottomEnd = 16.dp, topEnd = 4.dp, bottomStart = 4.dp),
+        extraSmall = RoundedCornerShape(6.dp),
+        small = RoundedCornerShape(10.dp),
+        medium = RoundedCornerShape(14.dp),
+        large = RoundedCornerShape(18.dp),
+        extraLarge = RoundedCornerShape(24.dp),
       )
 
     ThemeCardBorderMode.BAUHAUS_GRID ->
       Shapes(
-        extraSmall = RoundedCornerShape(4.dp),
-        small = RoundedCornerShape(6.dp),
-        medium = RoundedCornerShape(8.dp),
-        large = RoundedCornerShape(10.dp),
-        extraLarge = RoundedCornerShape(12.dp),
+        extraSmall = RoundedCornerShape(6.dp),
+        small = RoundedCornerShape(10.dp),
+        medium = RoundedCornerShape(12.dp),
+        large = RoundedCornerShape(16.dp),
+        extraLarge = RoundedCornerShape(20.dp),
       )
 
     ThemeCardBorderMode.BOTANICAL_FOLIO ->
@@ -692,7 +687,7 @@ fun shapesForIdentity(identity: PocketThemeIdentity): Shapes =
     else ->
       Shapes(
         extraSmall = RoundedCornerShape(8.dp),
-        small = RoundedCornerShape(11.dp),
+        small = RoundedCornerShape(12.dp),
         medium = RoundedCornerShape(identity.cardCornerRadius),
         large = RoundedCornerShape(18.dp),
         extraLarge = RoundedCornerShape(24.dp),
@@ -701,9 +696,9 @@ fun shapesForIdentity(identity: PocketThemeIdentity): Shapes =
 
 fun PocketThemeIdentity.defaultOutlinedBorder(outlineColor: Color): BorderStroke =
   when (buttonStyleMode) {
-    ThemeButtonStyleMode.BAUHAUS_BLOCK -> BorderStroke(1.4.dp, outlineColor)
-    ThemeButtonStyleMode.LETTERPRESS_INK -> BorderStroke(1.6.dp, outlineColor)
-    ThemeButtonStyleMode.CYANOTYPE_DRAFT -> BorderStroke(1.25.dp, accentRimColor.copy(alpha = 0.80f))
-    ThemeButtonStyleMode.GOUACHE_SOFT -> BorderStroke(1.2.dp, accentRimColor.copy(alpha = 0.72f))
+    ThemeButtonStyleMode.BAUHAUS_BLOCK -> BorderStroke(1.dp, accentRimColor.copy(alpha = 0.85f))
+    ThemeButtonStyleMode.LETTERPRESS_INK -> BorderStroke(1.dp, accentRimColor.copy(alpha = 0.85f))
+    ThemeButtonStyleMode.CYANOTYPE_DRAFT -> BorderStroke(1.dp, accentRimColor.copy(alpha = 0.80f))
+    ThemeButtonStyleMode.GOUACHE_SOFT -> BorderStroke(1.dp, accentRimColor.copy(alpha = 0.80f))
     else -> BorderStroke(1.1.dp, outlineColor)
   }

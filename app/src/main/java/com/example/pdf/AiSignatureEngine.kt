@@ -18,6 +18,7 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
+import com.tom_roush.pdfbox.util.Matrix as PdfBoxMatrix
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
@@ -58,6 +59,7 @@ data class SmartSignaturePlacement(
   val opacity: Float = 1.0f,
   val inkColorInt: Int = Color.parseColor("#0F172A"),
   val autoContrast: Boolean = true,
+  val isConfirmed: Boolean = false,
 )
 
 enum class TypedSignatureStyle(val label: String) {
@@ -429,23 +431,27 @@ object AiSignatureEngine {
               autoContrast = placement.autoContrast,
               backgroundLuminance = bgLum,
               opacity = placement.opacity,
-              rotationDegrees = placement.rotationDegrees,
+              rotationDegrees = 0f,
             )
           try {
             val pdImage = LosslessFactory.createFromImage(doc, styledBitmap)
-            val drawW = box.width * placement.widthFraction.coerceIn(0.10f, 0.70f)
+            val drawW = box.width * placement.widthFraction.coerceIn(0.08f, 0.85f)
             val ratio = styledBitmap.height.toFloat() / styledBitmap.width.coerceAtLeast(1)
             val drawH = drawW * ratio
-            val x =
-              (placement.normCenterX * box.width - drawW * 0.5f)
-                .coerceIn(8f, (box.width - drawW - 8f).coerceAtLeast(8f))
-            val y =
-              ((1f - placement.normCenterY) * box.height - drawH * 0.5f)
-                .coerceIn(8f, (box.height - drawH - 8f).coerceAtLeast(8f))
+            val cx = (placement.normCenterX.coerceIn(0.04f, 0.96f) * box.width)
+            val cy = ((1f - placement.normCenterY.coerceIn(0.04f, 0.96f)) * box.height)
 
             PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
               stream ->
-              stream.drawImage(pdImage, x, y, drawW, drawH)
+              stream.saveGraphicsState()
+              stream.transform(PdfBoxMatrix.getTranslateInstance(cx, cy))
+              if (abs(placement.rotationDegrees) >= 0.2f) {
+                stream.transform(
+                  PdfBoxMatrix.getRotateInstance(Math.toRadians(-placement.rotationDegrees.toDouble()), 0f, 0f)
+                )
+              }
+              stream.drawImage(pdImage, -drawW * 0.5f, -drawH * 0.5f, drawW, drawH)
+              stream.restoreGraphicsState()
             }
           } finally {
             if (styledBitmap !== originalSignature && !styledBitmap.isRecycled) {

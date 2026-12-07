@@ -37,11 +37,8 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
@@ -85,7 +82,6 @@ import com.example.ads.FeatureQuotaSnapshot
 import com.example.ads.OnlineFeatureQuota
 import com.example.ads.RewardBalances
 import com.example.ads.RewardType
-import com.example.data.RewardTransactionEntity
 import com.example.ui.theme.AnimatedActionState
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.EmeraldSuccess
@@ -105,7 +101,6 @@ import kotlinx.coroutines.delay
 fun RewardsCenterScreen(
   balances: RewardBalances,
   dailyQuotas: List<FeatureQuotaSnapshot>,
-  transactions: List<RewardTransactionEntity>,
   adLoadState: AdLoadState,
   isOnline: Boolean,
   activeTheme: SketchColorTheme,
@@ -121,7 +116,6 @@ fun RewardsCenterScreen(
 ) {
   val reducedMotion = rememberPrefersReducedMotion()
   val identity = LocalPocketThemeIdentity.current
-  var showHistory by remember { mutableStateOf(true) }
   var contentVisible by remember { mutableStateOf(false) }
   var recentTapRewardType by remember { mutableStateOf<RewardType?>(null) }
 
@@ -201,8 +195,8 @@ fun RewardsCenterScreen(
             icon = Icons.Rounded.Bolt,
             title = "Batch Tool Activation",
             subtitle =
-              if (isUnlimitedFree) "Launch access is active — stack non-expiring batch credits with optional ads"
-              else "Track batch credits & 24h Pro Pass activation; watch an ad anytime to recharge",
+              if (isUnlimitedFree) "Stack batch credits anytime with optional ads"
+              else "Track batch credits and 24h passes",
           )
 
           BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -271,8 +265,8 @@ fun RewardsCenterScreen(
               icon = Icons.Rounded.Verified,
               title = "Online Tool Quotas",
               subtitle =
-                if (isUnlimitedFree) "All online AI workflows are open for launch"
-                else "Each online workflow tracks its own 10 free daily uses + saved credits",
+                if (isUnlimitedFree) "Included daily usage limits"
+                else "10 free daily uses per workflow plus saved credits",
             )
 
             Surface(
@@ -323,7 +317,7 @@ fun RewardsCenterScreen(
             RewardsSectionHeader(
               icon = Icons.Rounded.Palette,
               title = "Themes & Visual Editions",
-              subtitle = "Tap any theme to switch colors & card style instantly",
+              subtitle = "Switch app colors and card styles",
               modifier = Modifier.weight(1f),
             )
             if (onOpenThemeStudio != null) {
@@ -371,7 +365,7 @@ fun RewardsCenterScreen(
           RewardsSectionHeader(
             icon = Icons.Rounded.FontDownload,
             title = "App Typography",
-            subtitle = "Instant typeface switching across headers, cards & buttons",
+            subtitle = "Switch header and body typefaces",
           )
 
           Surface(
@@ -398,131 +392,6 @@ fun RewardsCenterScreen(
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                     modifier = Modifier.padding(horizontal = 16.dp),
                   )
-                }
-              }
-            }
-          }
-        }
-        }
-      }
-
-      // 6. Reward History Activity Card
-      item {
-        SubtleEntranceBox(visible = contentVisible, delayMillis = 175) {
-        Surface(
-          shape = identity.cardShape,
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          tonalElevation = 2.dp,
-          border = BorderStroke(identity.cardStrokeWidth.coerceAtMost(1.25.dp), identity.accentRimColor.copy(alpha = 0.55f)),
-          modifier =
-            Modifier.fillMaxWidth()
-              .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
-        ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.History,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(20.dp),
-                )
-                Text(
-                  text = "Reward History (${transactions.size})",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                )
-              }
-              TextButton(
-                onClick = { showHistory = !showHistory },
-                modifier = Modifier.testTag("rc_history_toggle_button"),
-              ) {
-                Icon(
-                  imageVector = if (showHistory) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(if (showHistory) "Hide" else "Show")
-              }
-            }
-
-            AnimatedVisibility(
-              visible = showHistory,
-              enter = PocketMotionSpecs.panelEnter(reducedMotion),
-              exit = PocketMotionSpecs.panelExit(reducedMotion),
-            ) {
-              if (transactions.isEmpty()) {
-                Row(
-                  modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.History,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "No reward transactions yet. Verified rewards appear here.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                  transactions.take(12).forEach { tx ->
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                      verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                      Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                      ) {
-                        Icon(
-                          imageVector = Icons.Rounded.Verified,
-                          contentDescription = null,
-                          tint = EmeraldSuccess,
-                          modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                          text = tx.rewardTitle,
-                          style = MaterialTheme.typography.bodySmall,
-                          fontWeight = FontWeight.Medium,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                      }
-                      Spacer(Modifier.width(8.dp))
-                      Surface(
-                        shape = RoundedCornerShape(identity.badgeRadius),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                      ) {
-                        Text(
-                          text = "+${tx.deltaAmount}",
-                          style = PocketNumericTextStyle.copy(
-                            fontSize = MaterialTheme.typography.labelSmall.fontSize,
-                          ),
-                          color = MaterialTheme.colorScheme.onPrimaryContainer,
-                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                      }
-                    }
-                  }
                 }
               }
             }
@@ -987,7 +856,7 @@ private fun BatchActivationDashboardCard(
             text =
               when {
                 isActivated -> "Active"
-                isUnlimitedFree -> "Open Now"
+                isUnlimitedFree -> "Ready"
                 else -> "Inactive"
               },
             style = MaterialTheme.typography.labelSmall,
@@ -1300,15 +1169,14 @@ private fun ThemePreviewDashboardCard(
                   )
                 }
                 SketchColorTheme.BAUHAUS_PRINT -> {
-                  drawRect(
-                    color = theme.previewPrimary,
-                    topLeft = Offset.Zero,
-                    size = androidx.compose.ui.geometry.Size(size.width * 0.28f, 4.dp.toPx()),
-                  )
                   drawCircle(
-                    color = theme.previewTertiary,
-                    radius = 12.dp.toPx(),
-                    center = Offset(size.width * 0.88f, size.height * 0.25f),
+                    brush = Brush.radialGradient(
+                      colors = listOf(theme.previewPrimary.copy(alpha = 0.14f), Color.Transparent),
+                      center = Offset(size.width * 0.88f, size.height * 0.18f),
+                      radius = 28.dp.toPx(),
+                    ),
+                    radius = 28.dp.toPx(),
+                    center = Offset(size.width * 0.88f, size.height * 0.18f),
                   )
                 }
                 SketchColorTheme.BOTANICAL_PRESS -> {
@@ -1320,30 +1188,37 @@ private fun ThemePreviewDashboardCard(
                   )
                 }
                 SketchColorTheme.TERRACOTTA_ATELIER -> {
-                  drawLine(
-                    color = theme.previewPrimary.copy(alpha = 0.35f),
-                    start = Offset(12.dp.toPx(), 0f),
-                    end = Offset(12.dp.toPx(), size.height),
-                    strokeWidth = 1.dp.toPx(),
+                  drawCircle(
+                    brush = Brush.radialGradient(
+                      colors = listOf(theme.previewPrimary.copy(alpha = 0.10f), Color.Transparent),
+                      center = Offset(size.width * 0.15f, size.height * 0.20f),
+                      radius = 26.dp.toPx(),
+                    ),
+                    radius = 26.dp.toPx(),
+                    center = Offset(size.width * 0.15f, size.height * 0.20f),
                   )
                 }
                 SketchColorTheme.NOCTURNE_GOUACHE -> {
-                  drawRoundRect(
-                    color = theme.previewPrimary.copy(alpha = 0.45f),
-                    topLeft = Offset(4.dp.toPx(), 4.dp.toPx()),
-                    size = androidx.compose.ui.geometry.Size(size.width - 8.dp.toPx(), size.height - 8.dp.toPx()),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()),
+                  drawCircle(
+                    brush = Brush.radialGradient(
+                      colors = listOf(theme.previewPrimary.copy(alpha = 0.24f), Color.Transparent),
+                      center = Offset(size.width * 0.86f, size.height * 0.18f),
+                      radius = 30.dp.toPx(),
+                    ),
+                    radius = 30.dp.toPx(),
+                    center = Offset(size.width * 0.86f, size.height * 0.18f),
                   )
                 }
                 SketchColorTheme.CYANOTYPE_STUDIO -> {
-                  val step = 12.dp.toPx()
-                  val lineCol = theme.previewPrimary.copy(alpha = 0.18f)
-                  var gx = step
-                  while (gx < size.width) {
-                    drawLine(lineCol, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 0.6.dp.toPx())
-                    gx += step
-                  }
+                  drawCircle(
+                    brush = Brush.radialGradient(
+                      colors = listOf(theme.previewPrimary.copy(alpha = 0.22f), Color.Transparent),
+                      center = Offset(size.width * 0.88f, size.height * 0.20f),
+                      radius = 30.dp.toPx(),
+                    ),
+                    radius = 30.dp.toPx(),
+                    center = Offset(size.width * 0.88f, size.height * 0.20f),
+                  )
                 }
               }
             }

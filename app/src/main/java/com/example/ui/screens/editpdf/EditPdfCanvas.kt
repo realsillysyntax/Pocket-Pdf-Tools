@@ -13,9 +13,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,29 +27,45 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -53,13 +73,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -70,9 +96,18 @@ import com.example.pdf.EditorTextAlignment
 import com.example.pdf.EditorToolMode
 import com.example.pdf.PdfEditLayer
 import com.example.pdf.PdfShapeType
+import com.example.pdf.PdfTextEditAction
+import com.example.pdf.PdfTextEditOp
 import com.example.pdf.PdfTextSpanElement
+import com.example.pdf.PdfZoomFitMode
 import com.example.pdf.TextMarkupType
 import com.example.pdf.resolveComposeFontFamily
+import com.example.ui.components.InteractiveSignatureOverlay
+import com.example.ui.components.PdfReaderSwipeConfig
+import com.example.ui.components.clampPanOffset
+import com.example.ui.components.computeFocalZoomPan
+import com.example.ui.components.computePageDisplayDimensionsPx
+import com.example.ui.components.resolveDoubleTapZoom
 import com.example.ui.theme.LogoCrimson
 import com.example.ui.theme.PocketMotionSpecs
 import com.example.ui.theme.rememberPrefersReducedMotion
@@ -90,6 +125,8 @@ fun EditPdfCanvas(
   pageSpec: EditorPageSpec?,
   pageBitmap: Bitmap?,
   extractedSpans: List<PdfTextSpanElement>,
+  pageWidthPt: Float = 595f,
+  textEdits: List<PdfTextEditOp> = emptyList(),
   selectedTool: EditorToolMode,
   selectedLayerId: String?,
   showTextSpansOverlay: Boolean,
@@ -97,12 +134,16 @@ fun EditPdfCanvas(
   panOffset: Offset,
   displayZoomScale: Float = zoomScale,
   displayPanOffset: Offset = panOffset,
+  fitMode: PdfZoomFitMode = PdfZoomFitMode.FIT_PAGE,
+  inlineEditSession: InlineTextEditSession? = null,
   activeDrawColor: Color,
   activeDrawWidthPt: Float,
   activeMarkupType: TextMarkupType,
   activeMarkupColor: Color,
+  activeMarkupStrokeWidthPt: Float = 2.4f,
   activeShapeType: PdfShapeType,
   activeShapeColor: Color,
+  activeShapeStrokeWidthPt: Float = 2.6f,
   activeRedactColor: Color,
   onZoomPanChange: (Float, Offset, Boolean) -> Unit,
   onSelectLayer: (String?) -> Unit,
@@ -111,19 +152,24 @@ fun EditPdfCanvas(
   onEndDragLayer: () -> Unit,
   onDoubleTapTextLayer: (PdfEditLayer.TextLayer) -> Unit,
   onTapExtractedSpan: (PdfTextSpanElement) -> Unit,
+  onTapTextEdit: (PdfTextEditOp) -> Unit = {},
   onTapToAddTextAt: (Float, Float) -> Unit,
+  onInlineDraftOpChange: ((PdfTextEditOp) -> PdfTextEditOp) -> Unit = {},
+  onInlineDraftLayerChange: ((PdfEditLayer.TextLayer) -> PdfEditLayer.TextLayer) -> Unit = {},
+  onCommitInlineEdit: () -> Unit = {},
   onCommitDoodle: (List<DoodleStrokeData>) -> Unit,
   onCommitDragMarkup: (Float, Float, Float, Float) -> Unit,
   onCommitDragShape: (Float, Float, Float, Float) -> Unit,
   onCommitDragRedact: (Float, Float, Float, Float) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   val reducedMotion = rememberPrefersReducedMotion()
   val activeDrawPoints = remember { mutableStateListOf<Pair<Float, Float>>() }
   var dragBoxStart by remember { mutableStateOf<Pair<Float, Float>?>(null) }
   var dragBoxEnd by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
-  Box(
+  BoxWithConstraints(
     modifier = modifier.fillMaxSize().clipToBounds(),
     contentAlignment = Alignment.Center,
   ) {
@@ -135,48 +181,162 @@ fun EditPdfCanvas(
         CircularProgressIndicator()
         Text("Rendering PDF page...", style = MaterialTheme.typography.bodySmall)
       }
-      return@Box
+      return@BoxWithConstraints
     }
 
+    val density = LocalDensity.current
     val aspect = pageBitmap.width.toFloat() / pageBitmap.height.coerceAtLeast(1)
+    val maxAvailWpx = with(density) { (maxWidth - 4.dp).coerceAtLeast(120.dp).toPx() }
+    val maxAvailHpx = with(density) { (maxHeight - 4.dp).coerceAtLeast(120.dp).toPx() }
+    val displayDimPx =
+      computePageDisplayDimensionsPx(
+        viewportWidthPx = maxAvailWpx,
+        viewportHeightPx = maxAvailHpx,
+        pageAspect = aspect,
+        fitMode = fitMode,
+        pageWidthPt = pageWidthPt,
+        densityScale = density.density,
+      )
+    val fittedWpx = displayDimPx.width.toFloat().coerceAtLeast(120f)
+    val fittedHpx = displayDimPx.height.toFloat().coerceAtLeast(120f)
+    val fittedWdp = with(density) { fittedWpx.toDp() }
+    val fittedHdp = with(density) { fittedHpx.toDp() }
+
     val isDragCreateTool =
       selectedTool == EditorToolMode.DRAW ||
         selectedTool == EditorToolMode.MARKUP ||
         selectedTool == EditorToolMode.SHAPE ||
         selectedTool == EditorToolMode.REDACT
 
+    val zoomConfig = remember { PdfReaderSwipeConfig() }
+    var canvasViewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var pageSurfaceSize by remember { mutableStateOf(IntSize.Zero) }
+    var savedPrevZoom by remember { mutableFloatStateOf(zoomConfig.doubleTapZoomScale) }
+    var isTouchingSignatureOverlay by remember { mutableStateOf(false) }
+    val latestZoom by rememberUpdatedState(zoomScale)
+    val latestPan by rememberUpdatedState(panOffset)
+    val latestTouchingOverlay by rememberUpdatedState(isTouchingSignatureOverlay)
+    val latestInlineActive by rememberUpdatedState(inlineEditSession != null)
+    val latestOnZoomPan by rememberUpdatedState(onZoomPanChange)
+    val latestOnSelectLayer by rememberUpdatedState(onSelectLayer)
+    val latestOnBeginDrag by rememberUpdatedState(onBeginDragLayer)
+    val latestOnDragMove by rememberUpdatedState(onDragLayerMove)
+    val latestOnEndDrag by rememberUpdatedState(onEndDragLayer)
+    val latestOnCommitInline by rememberUpdatedState(onCommitInlineEdit)
+
     Box(
       modifier =
         Modifier.fillMaxSize()
+          .onSizeChanged { canvasViewportSize = it }
           .then(
             if (!isDragCreateTool) {
-              Modifier.pointerInput(pageSpec.id, zoomScale) {
-                detectTransformGestures { _, pan, zoom, _ ->
-                  val newScale = (zoomScale * zoom).coerceIn(1f, 4f)
-                  val nextPan =
-                    if (newScale > 1.01f) {
-                      val maxX = (size.width * (newScale - 1f)) / 2f
-                      val maxY = (size.height * (newScale - 1f)) / 2f
-                      Offset(
-                        (panOffset.x + pan.x).coerceIn(-maxX, maxX),
-                        (panOffset.y + pan.y).coerceIn(-maxY, maxY),
-                      )
-                    } else {
-                      Offset.Zero
-                    }
-                  onZoomPanChange(newScale, nextPan, true)
-                }
-              }.pointerInput(pageSpec.id) {
+              Modifier.pointerInput(pageSpec.id, fitMode) {
                 detectTapGestures(
-                  onDoubleTap = {
-                    if (zoomScale > 1.05f) {
-                      onZoomPanChange(1f, Offset.Zero, false)
-                    } else {
-                      onZoomPanChange(2f, Offset.Zero, false)
+                  onDoubleTap = { tapPos ->
+                    if (!latestInlineActive) {
+                      val res =
+                        resolveDoubleTapZoom(
+                          currentZoom = latestZoom,
+                          savedPreviousZoom = savedPrevZoom,
+                          tapPoint = tapPos,
+                          viewportSize = canvasViewportSize,
+                          pageContentSize = pageSurfaceSize,
+                          config = zoomConfig,
+                        )
+                      savedPrevZoom = res.savedPreviousZoom
+                      latestOnZoomPan(res.nextZoom, res.nextPan, false)
                     }
                   },
-                  onTap = { onSelectLayer(null) },
+                  onTap = {
+                    if (latestInlineActive) {
+                      latestOnCommitInline()
+                    } else {
+                      latestOnSelectLayer(null)
+                    }
+                  },
                 )
+              }.pointerInput(pageSpec.id, fitMode) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                  awaitFirstDown(requireUnconsumed = false)
+                  var hasMultiTouch = false
+                  var panUnlocked = false
+                  var accumPanX = 0f
+                  var accumPanY = 0f
+                  var curZoom = latestZoom
+                  var curPan = latestPan
+                  try {
+                    do {
+                      val event = awaitPointerEvent()
+                      val activeCount = event.changes.count { it.pressed }
+                      if (activeCount >= 2) hasMultiTouch = true
+
+                      val zoomDelta = event.calculateZoom()
+                      val panDelta = event.calculatePan()
+                      val centroid = event.calculateCentroid(useCurrent = true)
+                      val anyConsumedByChild = event.changes.any { it.isConsumed }
+                      val pageOverflowsViewport =
+                        pageSurfaceSize.width * curZoom > canvasViewportSize.width + 2f ||
+                          pageSurfaceSize.height * curZoom > canvasViewportSize.height + 2f
+
+                      if (activeCount >= 2 || (hasMultiTouch && activeCount >= 1)) {
+                        val oldZoom = curZoom
+                        val nextZoom = (oldZoom * zoomDelta).coerceIn(1f, zoomConfig.maxZoomScale)
+                        val safeCentroid =
+                          if (centroid.isSpecified) centroid
+                          else Offset(canvasViewportSize.width * 0.5f, canvasViewportSize.height * 0.5f)
+                        val nextPan =
+                          computeFocalZoomPan(
+                            currentZoom = oldZoom,
+                            nextZoom = nextZoom,
+                            currentPan = curPan,
+                            panDelta = panDelta,
+                            focalPoint = safeCentroid,
+                            viewportSize = canvasViewportSize,
+                            pageContentSize = pageSurfaceSize,
+                          )
+                        curZoom = nextZoom
+                        curPan = nextPan
+                        if (nextZoom > zoomConfig.zoomResetThreshold) savedPrevZoom = nextZoom
+                        latestOnZoomPan(nextZoom, nextPan, true)
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                      } else if (
+                        activeCount == 1 &&
+                        !anyConsumedByChild &&
+                        !latestTouchingOverlay &&
+                        (curZoom > zoomConfig.zoomResetThreshold || pageOverflowsViewport)
+                      ) {
+                        accumPanX += panDelta.x
+                        accumPanY += panDelta.y
+                        if (!panUnlocked && kotlin.math.hypot(accumPanX, accumPanY) > touchSlop) {
+                          panUnlocked = true
+                        }
+                        if (panUnlocked && panDelta != Offset.Zero) {
+                          val nextPan =
+                            clampPanOffset(
+                              rawPan = curPan + panDelta,
+                              scale = curZoom,
+                              viewportSize = canvasViewportSize,
+                              pageContentSize = pageSurfaceSize,
+                            )
+                          curPan = nextPan
+                          latestOnZoomPan(curZoom, nextPan, true)
+                          event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                      }
+                    } while (event.changes.any { it.pressed })
+                  } finally {
+                    val settledZoom = if (curZoom <= 1.005f) 1f else curZoom
+                    val settledPan =
+                      clampPanOffset(
+                        rawPan = curPan,
+                        scale = settledZoom,
+                        viewportSize = canvasViewportSize,
+                        pageContentSize = pageSurfaceSize,
+                      )
+                    latestOnZoomPan(settledZoom, settledPan, false)
+                  }
+                }
               }
             } else {
               Modifier
@@ -189,7 +349,8 @@ fun EditPdfCanvas(
         color = Color.White,
         border = BorderStroke(1.4.dp, MaterialTheme.colorScheme.outline),
         modifier =
-          Modifier.padding(8.dp)
+          Modifier.requiredSize(width = fittedWdp, height = fittedHdp)
+            .onSizeChanged { pageSurfaceSize = it }
             .graphicsLayer {
               scaleX = displayZoomScale
               scaleY = displayZoomScale
@@ -199,8 +360,7 @@ fun EditPdfCanvas(
       ) {
         BoxWithConstraints(
           modifier =
-            Modifier.fillMaxWidth()
-              .aspectRatio(aspect)
+            Modifier.fillMaxSize()
               .testTag("edit_pdf_page_surface")
               .then(
                 when (selectedTool) {
@@ -295,6 +455,7 @@ fun EditPdfCanvas(
         ) {
           val pageWpx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
           val pageHpx = with(LocalDensity.current) { maxHeight.toPx() }.coerceAtLeast(1f)
+          val pxPerPt = pageWpx / pageWidthPt.coerceAtLeast(100f)
 
           AnimatedContent(
             targetState = pageSpec.id to pageBitmap,
@@ -309,36 +470,116 @@ fun EditPdfCanvas(
               bitmap = bmp.asImageBitmap(),
               contentDescription = "Editable PDF Page",
               contentScale = ContentScale.FillBounds,
+              filterQuality = FilterQuality.High,
               modifier = Modifier.fillMaxSize(),
             )
           }
 
-          // Genuine PDFTextStripper extracted text span inspector overlays
-          if (showTextSpansOverlay || selectedTool == EditorToolMode.REPLACE_TEXT) {
+          val activeSpanEditId = (inlineEditSession as? InlineTextEditSession.ExistingSpan)?.span?.id
+          val activeLayerEditId =
+            (inlineEditSession as? InlineTextEditSession.ExistingTextLayer)?.draftLayer?.id
+
+          // Live clean preview of stream-edited & deleted PDF text (zero borders, zero highlight tint)
+          val visibleTextEdits =
+            remember(textEdits, activeSpanEditId) {
+              textEdits.filterNot { it.targetSpanId == activeSpanEditId }
+            }
+          if (visibleTextEdits.isNotEmpty()) {
+            val canvasDensity = LocalDensity.current
             Canvas(modifier = Modifier.fillMaxSize()) {
-              extractedSpans.forEach { span ->
+              visibleTextEdits.forEach { edit ->
+                val l = (edit.normLeft * size.width - 1f).coerceAtLeast(0f)
+                val t = (edit.normTop * size.height).coerceAtLeast(0f)
+                val r = (edit.normRight * size.width + 1f).coerceAtMost(size.width)
+                val b = (edit.normBottom * size.height + 1f).coerceAtMost(size.height)
+                drawRect(
+                  color = Color(edit.fallbackCoverColorArgb),
+                  topLeft = Offset(l, t),
+                  size = Size((r - l).coerceAtLeast(6f), (b - t).coerceAtLeast(6f)),
+                )
+              }
+            }
+            visibleTextEdits.forEach { edit ->
+              val xPx = (edit.normLeft * pageWpx).roundToInt()
+              val yPx = (edit.normTop * pageHpx).roundToInt()
+              val spanWDp = with(canvasDensity) { ((edit.normRight - edit.normLeft) * pageWpx).toDp() }
+              val maxAllowWDp = with(canvasDensity) { ((1f - edit.normLeft) * pageWpx).toDp() }
+              val hDp = with(canvasDensity) { ((edit.normBottom - edit.normTop) * pageHpx).toDp() }
+              val exactFontSp = with(canvasDensity) { (edit.fontSizeSp * pxPerPt).coerceAtLeast(4f).toSp() }
+              Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier =
+                  Modifier.offset { IntOffset(xPx, yPx) }
+                    .size(
+                      width = spanWDp.coerceAtLeast(24.dp),
+                      height = hDp.coerceAtLeast(14.dp),
+                    )
+                    .then(
+                      if (selectedTool == EditorToolMode.REPLACE_TEXT || selectedTool == EditorToolMode.SELECT) {
+                        Modifier.pointerInput(edit.id, selectedTool) {
+                          detectTapGestures(onTap = { onTapTextEdit(edit) })
+                        }
+                      } else {
+                        Modifier
+                      }
+                    ),
+              ) {
+                if (edit.action == PdfTextEditAction.REPLACE && edit.newText.isNotEmpty()) {
+                  Text(
+                    text = edit.newText,
+                    color = Color(edit.colorArgb),
+                    fontFamily = resolveComposeFontFamily(edit.fontFamily, context, edit.importedFontId),
+                    fontSize = exactFontSp,
+                    fontWeight = if (edit.isBold) FontWeight.Bold else FontWeight.Normal,
+                    fontStyle = if (edit.isItalic) FontStyle.Italic else FontStyle.Normal,
+                    textDecoration = if (edit.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                    textAlign =
+                      when (edit.alignment) {
+                        EditorTextAlignment.LEFT -> TextAlign.Start
+                        EditorTextAlignment.CENTER -> TextAlign.Center
+                        EditorTextAlignment.RIGHT -> TextAlign.End
+                      },
+                    lineHeight = exactFontSp * edit.lineSpacingMultiplier.coerceIn(0.9f, 2f),
+                    softWrap = true,
+                    modifier =
+                      Modifier.wrapContentWidth(align = Alignment.Start, unbounded = true)
+                        .widthIn(max = maxAllowWDp.coerceAtLeast(spanWDp)),
+                  )
+                }
+              }
+            }
+          }
+
+          // Genuine PDF content-stream extracted text span guides (only on unedited spans)
+          if (showTextSpansOverlay || selectedTool == EditorToolMode.REPLACE_TEXT) {
+            val editedIds = remember(textEdits, activeSpanEditId) {
+              textEdits.map { it.targetSpanId }.toSet() + listOfNotNull(activeSpanEditId)
+            }
+            val uneditedSpans = remember(extractedSpans, editedIds) { extractedSpans.filterNot { it.id in editedIds } }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              uneditedSpans.forEach { span ->
                 val l = span.normLeft * size.width
                 val t = span.normTop * size.height
                 val w = ((span.normRight - span.normLeft) * size.width).coerceAtLeast(12f)
                 val h = ((span.normBottom - span.normTop) * size.height).coerceAtLeast(10f)
                 drawRect(
-                  color = Color(0xFF2563EB).copy(alpha = 0.08f),
+                  color = Color(0xFF2563EB).copy(alpha = 0.06f),
                   topLeft = Offset(l, t),
                   size = Size(w, h),
                 )
                 drawRect(
-                  color = Color(0xFF2563EB).copy(alpha = 0.65f),
+                  color = Color(0xFF2563EB).copy(alpha = 0.55f),
                   topLeft = Offset(l, t),
                   size = Size(w, h),
                   style =
                     Stroke(
-                      width = 1.dp.toPx(),
-                      pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f)),
+                      width = 0.9.dp.toPx(),
+                      pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f)),
                     ),
                 )
               }
             }
-            extractedSpans.forEach { span ->
+            uneditedSpans.forEach { span ->
               val xPx = (span.normLeft * pageWpx).roundToInt()
               val yPx = (span.normTop * pageHpx).roundToInt()
               val wDp = with(LocalDensity.current) { ((span.normRight - span.normLeft) * pageWpx).toDp() }
@@ -347,6 +588,7 @@ fun EditPdfCanvas(
                 modifier =
                   Modifier.offset { IntOffset(xPx, yPx) }
                     .size(width = wDp.coerceAtLeast(24.dp), height = hDp.coerceAtLeast(18.dp))
+                    .testTag("editable_pdf_span_${span.id}")
                     .clickable { onTapExtractedSpan(span) }
               )
             }
@@ -371,10 +613,20 @@ fun EditPdfCanvas(
                         size = Size((r - l).coerceAtLeast(8f), (b - t).coerceAtLeast(6f)),
                       )
                     TextMarkupType.UNDERLINE ->
-                      drawLine(c, Offset(l, b), Offset(r, b), strokeWidth = 2.4.dp.toPx())
+                      drawLine(
+                        c,
+                        Offset(l, b),
+                        Offset(r, b),
+                        strokeWidth = (layer.strokeWidthPt.coerceIn(1f, 16f) * 0.9f).dp.toPx(),
+                      )
                     TextMarkupType.STRIKETHROUGH -> {
                       val midY = (t + b) * 0.5f
-                      drawLine(c, Offset(l, midY), Offset(r, midY), strokeWidth = 2.4.dp.toPx())
+                      drawLine(
+                        c,
+                        Offset(l, midY),
+                        Offset(r, midY),
+                        strokeWidth = (layer.strokeWidthPt.coerceIn(1f, 16f) * 0.9f).dp.toPx(),
+                      )
                     }
                   }
                   if (isSelected) {
@@ -524,21 +776,42 @@ fun EditPdfCanvas(
               val h = abs(y2 - y1).coerceAtLeast(4f)
               when (selectedTool) {
                 EditorToolMode.MARKUP ->
-                  drawRect(
-                    color = activeMarkupColor.copy(alpha = 0.35f),
-                    topLeft = Offset(minX, minY),
-                    size = Size(w, h),
-                  )
-                EditorToolMode.SHAPE ->
+                  when (activeMarkupType) {
+                    TextMarkupType.HIGHLIGHT ->
+                      drawRect(
+                        color = activeMarkupColor.copy(alpha = 0.35f),
+                        topLeft = Offset(minX, minY),
+                        size = Size(w, h),
+                      )
+                    TextMarkupType.UNDERLINE ->
+                      drawLine(
+                        color = activeMarkupColor,
+                        start = Offset(minX, max(y1, y2)),
+                        end = Offset(minX + w, max(y1, y2)),
+                        strokeWidth = (activeMarkupStrokeWidthPt.coerceIn(1f, 16f) * 0.9f).dp.toPx(),
+                      )
+                    TextMarkupType.STRIKETHROUGH -> {
+                      val midY = minY + h * 0.5f
+                      drawLine(
+                        color = activeMarkupColor,
+                        start = Offset(minX, midY),
+                        end = Offset(minX + w, midY),
+                        strokeWidth = (activeMarkupStrokeWidthPt.coerceIn(1f, 16f) * 0.9f).dp.toPx(),
+                      )
+                    }
+                  }
+                EditorToolMode.SHAPE -> {
+                  val previewSw = (activeShapeStrokeWidthPt.coerceIn(1f, 16f) * 0.9f).dp.toPx()
                   when (activeShapeType) {
                     PdfShapeType.RECTANGLE ->
-                      drawRect(activeShapeColor, Offset(minX, minY), Size(w, h), style = Stroke(2.4.dp.toPx()))
+                      drawRect(activeShapeColor, Offset(minX, minY), Size(w, h), style = Stroke(previewSw))
                     PdfShapeType.CIRCLE ->
-                      drawOval(activeShapeColor, Offset(minX, minY), Size(w, h), style = Stroke(2.4.dp.toPx()))
+                      drawOval(activeShapeColor, Offset(minX, minY), Size(w, h), style = Stroke(previewSw))
                     PdfShapeType.LINE,
                     PdfShapeType.ARROW ->
-                      drawLine(activeShapeColor, Offset(x1, y1), Offset(x2, y2), strokeWidth = 2.4.dp.toPx())
+                      drawLine(activeShapeColor, Offset(x1, y1), Offset(x2, y2), strokeWidth = previewSw)
                   }
+                }
                 EditorToolMode.REDACT ->
                   drawRect(
                     color = activeRedactColor.copy(alpha = 0.85f),
@@ -555,91 +828,141 @@ fun EditPdfCanvas(
             val isSelected = layer.id == selectedLayerId
             when (layer) {
               is PdfEditLayer.TextLayer -> {
-                val widthDp = with(LocalDensity.current) { (layer.widthFraction * pageWpx).toDp() }
-                val centerXpx = layer.normCenterX * pageWpx
-                val centerYpx = layer.normCenterY * pageHpx
-                val boxLeftPx = (centerXpx - (layer.widthFraction * pageWpx) * 0.5f).roundToInt()
-                val boxTopPx = (centerYpx - (layer.heightFractionHint * pageHpx) * 0.5f).roundToInt()
-                val textScaleRatio = (pageWpx / with(LocalDensity.current) { 420.dp.toPx() }).coerceIn(0.65f, 1.8f)
+                if (layer.id != activeLayerEditId) {
+                  val latestTextLayer by rememberUpdatedState(layer)
+                  val latestPageW by rememberUpdatedState(pageWpx)
+                  val latestPageH by rememberUpdatedState(pageHpx)
+                  var measuredHeightPx by remember(layer.id) { mutableIntStateOf(0) }
+                  val widthDp = with(LocalDensity.current) { (layer.widthFraction * pageWpx).toDp() }
+                  val centerXpx = layer.normCenterX * pageWpx
+                  val centerYpx = layer.normCenterY * pageHpx
+                  val effectiveHpx =
+                    if (measuredHeightPx > 0) measuredHeightPx.toFloat()
+                    else layer.heightFractionHint * pageHpx
+                  val boxLeftPx = (centerXpx - (layer.widthFraction * pageWpx) * 0.5f).roundToInt()
+                  val boxTopPx = (centerYpx - effectiveHpx * 0.5f).roundToInt()
+                  val scaledFontSp = with(LocalDensity.current) { (layer.fontSizeSp * pxPerPt).coerceAtLeast(4f).toSp() }
 
-                Box(
-                  modifier =
-                    Modifier.offset { IntOffset(boxLeftPx, boxTopPx) }
-                      .width(widthDp.coerceAtLeast(48.dp))
-                      .graphicsLayer { rotationZ = layer.rotationDegrees }
-                      .then(
-                        if (layer.isReplacementMask && layer.coverColorArgb != null) {
-                          Modifier.background(Color(layer.coverColorArgb))
-                        } else {
-                          Modifier
-                        }
-                      )
-                      .then(
-                        if (layer.isBoxed) {
-                          Modifier.background(
-                            layer.boxFillColorArgb?.let(::Color) ?: Color.Transparent,
-                            RoundedCornerShape(4.dp),
-                          ).border(
-                            width = 1.4.dp,
-                            color = layer.boxBorderColorArgb?.let(::Color) ?: Color(0xFF1D4ED8),
-                            shape = RoundedCornerShape(4.dp),
+                  Box(
+                    modifier =
+                      Modifier.offset { IntOffset(boxLeftPx, boxTopPx) }
+                        .width(widthDp.coerceAtLeast(48.dp))
+                        .onSizeChanged { sz -> measuredHeightPx = sz.height }
+                        .graphicsLayer { rotationZ = layer.rotationDegrees }
+                        .then(
+                          if (layer.isReplacementMask && layer.coverColorArgb != null) {
+                            Modifier.background(Color(layer.coverColorArgb))
+                          } else {
+                            Modifier
+                          }
+                        )
+                        .then(
+                          if (layer.isBoxed) {
+                            Modifier.background(
+                              layer.boxFillColorArgb?.let(::Color) ?: Color.Transparent,
+                              RoundedCornerShape(4.dp),
+                            ).border(
+                              width = 1.4.dp,
+                              color = layer.boxBorderColorArgb?.let(::Color) ?: Color(0xFF1D4ED8),
+                              shape = RoundedCornerShape(4.dp),
+                            )
+                          } else {
+                            Modifier
+                          }
+                        )
+                        .then(
+                          if (isSelected) {
+                            Modifier.border(
+                              width = 1.6.dp,
+                              color = LogoCrimson,
+                              shape = RoundedCornerShape(4.dp),
+                            )
+                          } else {
+                            Modifier
+                          }
+                        )
+                        .pointerInput(layer.id, selectedTool) {
+                          detectTapGestures(
+                            onTap = { latestOnSelectLayer(layer.id) },
+                            onDoubleTap = { onDoubleTapTextLayer(latestTextLayer) },
                           )
-                        } else {
-                          Modifier
                         }
-                      )
-                      .then(
-                        if (isSelected) {
-                          Modifier.border(
-                            width = 1.8.dp,
-                            color = LogoCrimson,
-                            shape = RoundedCornerShape(4.dp),
+                        .pointerInput(layer.id) {
+                          detectDragGestures(
+                            onDragStart = {
+                              latestOnSelectLayer(layer.id)
+                              latestOnBeginDrag()
+                            },
+                            onDrag = { change, dragAmount ->
+                              change.consume()
+                              val cur = latestTextLayer
+                              val nextCx = (cur.normCenterX + dragAmount.x / latestPageW).coerceIn(0.06f, 0.94f)
+                              val nextCy = (cur.normCenterY + dragAmount.y / latestPageH).coerceIn(0.04f, 0.96f)
+                              latestOnDragMove(cur.copy(normCenterX = nextCx, normCenterY = nextCy))
+                            },
+                            onDragEnd = { latestOnEndDrag() },
+                            onDragCancel = { latestOnEndDrag() },
                           )
-                        } else {
-                          Modifier
                         }
-                      )
-                      .pointerInput(layer.id, selectedTool) {
-                        detectTapGestures(
-                          onTap = { onSelectLayer(layer.id) },
-                          onDoubleTap = { onDoubleTapTextLayer(layer) },
+                        .padding(if (layer.isBoxed) (layer.paddingDp * 0.75f).dp else 0.dp),
+                  ) {
+                    Text(
+                      text = layer.text,
+                      color = Color(layer.colorArgb),
+                      fontFamily = resolveComposeFontFamily(layer.fontFamily, context, layer.importedFontId),
+                      fontSize = scaledFontSp,
+                      fontWeight = if (layer.isBold) FontWeight.Bold else FontWeight.Normal,
+                      fontStyle = if (layer.isItalic) FontStyle.Italic else FontStyle.Normal,
+                      textDecoration = if (layer.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                      letterSpacing = layer.letterSpacingEm.em,
+                      lineHeight = scaledFontSp * layer.lineHeightMultiplier,
+                      textAlign =
+                        when (layer.alignment) {
+                          EditorTextAlignment.LEFT -> TextAlign.Start
+                          EditorTextAlignment.CENTER -> TextAlign.Center
+                          EditorTextAlignment.RIGHT -> TextAlign.End
+                        },
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (isSelected) {
+                      Box(
+                        contentAlignment = Alignment.Center,
+                        modifier =
+                          Modifier.align(Alignment.BottomEnd)
+                            .offset(x = 12.dp, y = 12.dp)
+                            .size(28.dp)
+                            .testTag("edit_text_resize_br")
+                            .pointerInput(layer.id) {
+                              detectDragGestures(
+                                onDragStart = { latestOnBeginDrag() },
+                                onDrag = { change, dragAmount ->
+                                  change.consume()
+                                  val cur = latestTextLayer
+                                  val nextW = (cur.widthFraction + (dragAmount.x * 1.4f) / latestPageW).coerceIn(0.14f, 0.94f)
+                                  val nextSize =
+                                    if (abs(dragAmount.y) > 0.5f) {
+                                      (cur.fontSizeSp + (dragAmount.y / latestPageH) * 90f).coerceIn(8f, 64f)
+                                    } else {
+                                      cur.fontSizeSp
+                                    }
+                                  latestOnDragMove(cur.copy(widthFraction = nextW, fontSizeSp = nextSize))
+                                },
+                                onDragEnd = { latestOnEndDrag() },
+                                onDragCancel = { latestOnEndDrag() },
+                              )
+                            },
+                      ) {
+                        Box(
+                          modifier =
+                            Modifier.size(12.dp)
+                              .clip(CircleShape)
+                              .background(MaterialTheme.colorScheme.surface)
+                              .border(2.dp, LogoCrimson, CircleShape)
                         )
                       }
-                      .pointerInput(layer.id, pageWpx, pageHpx) {
-                        detectDragGestures(
-                          onDragStart = {
-                            onSelectLayer(layer.id)
-                            onBeginDragLayer()
-                          },
-                          onDrag = { change, dragAmount ->
-                            change.consume()
-                            val nextCx = (layer.normCenterX + dragAmount.x / pageWpx).coerceIn(0.06f, 0.94f)
-                            val nextCy = (layer.normCenterY + dragAmount.y / pageHpx).coerceIn(0.04f, 0.96f)
-                            onDragLayerMove(layer.copy(normCenterX = nextCx, normCenterY = nextCy))
-                          },
-                          onDragEnd = { onEndDragLayer() },
-                          onDragCancel = { onEndDragLayer() },
-                        )
-                      }
-                      .padding(if (layer.isBoxed) (layer.paddingDp * 0.75f).dp else 2.dp),
-                ) {
-                  Text(
-                    text = layer.text,
-                    color = Color(layer.colorArgb),
-                    fontFamily = resolveComposeFontFamily(layer.fontFamily),
-                    fontSize = (layer.fontSizeSp * textScaleRatio).coerceIn(8f, 44f).sp,
-                    fontWeight = if (layer.isBold) FontWeight.Bold else FontWeight.Normal,
-                    fontStyle = if (layer.isItalic) FontStyle.Italic else FontStyle.Normal,
-                    letterSpacing = layer.letterSpacingEm.em,
-                    lineHeight = (layer.fontSizeSp * textScaleRatio * layer.lineHeightMultiplier).sp,
-                    textAlign =
-                      when (layer.alignment) {
-                        EditorTextAlignment.LEFT -> TextAlign.Start
-                        EditorTextAlignment.CENTER -> TextAlign.Center
-                        EditorTextAlignment.RIGHT -> TextAlign.End
-                      },
-                    modifier = Modifier.fillMaxWidth(),
-                  )
+                    }
+                  }
                 }
               }
 
@@ -649,6 +972,9 @@ fun EditPdfCanvas(
                     BitmapFactory.decodeFile(layer.cachedImagePath)
                   }
                 if (bmp != null) {
+                  val latestImageLayer by rememberUpdatedState(layer)
+                  val latestPageW by rememberUpdatedState(pageWpx)
+                  val latestPageH by rememberUpdatedState(pageHpx)
                   val wPx = layer.widthFraction * pageWpx
                   val hPx = wPx / layer.aspectRatio.coerceIn(0.25f, 4f)
                   val wDp = with(LocalDensity.current) { wPx.toDp() }
@@ -668,22 +994,23 @@ fun EditPdfCanvas(
                           else Modifier
                         )
                         .pointerInput(layer.id) {
-                          detectTapGestures(onTap = { onSelectLayer(layer.id) })
+                          detectTapGestures(onTap = { latestOnSelectLayer(layer.id) })
                         }
-                        .pointerInput(layer.id, pageWpx, pageHpx) {
+                        .pointerInput(layer.id) {
                           detectDragGestures(
                             onDragStart = {
-                              onSelectLayer(layer.id)
-                              onBeginDragLayer()
+                              latestOnSelectLayer(layer.id)
+                              latestOnBeginDrag()
                             },
                             onDrag = { change, dragAmount ->
                               change.consume()
-                              val nextCx = (layer.normCenterX + dragAmount.x / pageWpx).coerceIn(0.06f, 0.94f)
-                              val nextCy = (layer.normCenterY + dragAmount.y / pageHpx).coerceIn(0.05f, 0.95f)
-                              onDragLayerMove(layer.copy(normCenterX = nextCx, normCenterY = nextCy))
+                              val cur = latestImageLayer
+                              val nextCx = (cur.normCenterX + dragAmount.x / latestPageW).coerceIn(0.06f, 0.94f)
+                              val nextCy = (cur.normCenterY + dragAmount.y / latestPageH).coerceIn(0.05f, 0.95f)
+                              latestOnDragMove(cur.copy(normCenterX = nextCx, normCenterY = nextCy))
                             },
-                            onDragEnd = { onEndDragLayer() },
-                            onDragCancel = { onEndDragLayer() },
+                            onDragEnd = { latestOnEndDrag() },
+                            onDragCancel = { latestOnEndDrag() },
                           )
                         }
                   ) {
@@ -691,6 +1018,7 @@ fun EditPdfCanvas(
                       bitmap = bmp.asImageBitmap(),
                       contentDescription = "Added image layer",
                       contentScale = ContentScale.Fit,
+                      filterQuality = FilterQuality.High,
                       modifier = Modifier.fillMaxSize(),
                     )
                   }
@@ -719,48 +1047,35 @@ fun EditPdfCanvas(
                     }
                   }
                 if (styledBmp != null) {
-                  val wPx = layer.widthFraction * pageWpx
-                  val hPx = wPx / layer.aspectRatio.coerceIn(0.5f, 6f)
-                  val wDp = with(LocalDensity.current) { wPx.toDp() }
-                  val hDp = with(LocalDensity.current) { hPx.toDp() }
-                  val leftPx = (layer.normCenterX * pageWpx - wPx * 0.5f).roundToInt()
-                  val topPx = (layer.normCenterY * pageHpx - hPx * 0.5f).roundToInt()
-                  Box(
-                    modifier =
-                      Modifier.offset { IntOffset(leftPx, topPx) }
-                        .size(width = wDp.coerceAtLeast(48.dp), height = hDp.coerceAtLeast(24.dp))
-                        .graphicsLayer { rotationZ = layer.rotationDegrees }
-                        .then(
-                          if (isSelected) Modifier.border(2.dp, LogoCrimson, RoundedCornerShape(4.dp))
-                          else Modifier
+                  val latestSigLayer by rememberUpdatedState(layer)
+                  InteractiveSignatureOverlay(
+                    signatureId = layer.id,
+                    styledBitmap = styledBmp,
+                    normCenterX = layer.normCenterX,
+                    normCenterY = layer.normCenterY,
+                    widthFraction = layer.widthFraction,
+                    rotationDegrees = layer.rotationDegrees,
+                    pageWidthPx = pageWpx,
+                    pageHeightPx = pageHpx,
+                    isSelected = isSelected,
+                    isConfirmed = layer.isConfirmed,
+                    testTagPrefix = "edit_sig",
+                    onSelect = { latestOnSelectLayer(layer.id) },
+                    onTouchActiveChange = { active -> isTouchingSignatureOverlay = active },
+                    onBeginGesture = { latestOnBeginDrag() },
+                    onTransformChange = { nextCx, nextCy, nextWf, nextRot ->
+                      val cur = latestSigLayer
+                      latestOnDragMove(
+                        cur.copy(
+                          normCenterX = nextCx,
+                          normCenterY = nextCy,
+                          widthFraction = nextWf,
+                          rotationDegrees = nextRot,
                         )
-                        .pointerInput(layer.id) {
-                          detectTapGestures(onTap = { onSelectLayer(layer.id) })
-                        }
-                        .pointerInput(layer.id, pageWpx, pageHpx) {
-                          detectDragGestures(
-                            onDragStart = {
-                              onSelectLayer(layer.id)
-                              onBeginDragLayer()
-                            },
-                            onDrag = { change, dragAmount ->
-                              change.consume()
-                              val nextCx = (layer.normCenterX + dragAmount.x / pageWpx).coerceIn(0.06f, 0.94f)
-                              val nextCy = (layer.normCenterY + dragAmount.y / pageHpx).coerceIn(0.05f, 0.95f)
-                              onDragLayerMove(layer.copy(normCenterX = nextCx, normCenterY = nextCy))
-                            },
-                            onDragEnd = { onEndDragLayer() },
-                            onDragCancel = { onEndDragLayer() },
-                          )
-                        }
-                  ) {
-                    Image(
-                      bitmap = styledBmp.asImageBitmap(),
-                      contentDescription = "Signature layer",
-                      contentScale = ContentScale.Fit,
-                      modifier = Modifier.fillMaxSize(),
-                    )
-                  }
+                      )
+                    },
+                    onEndGesture = { latestOnEndDrag() },
+                  )
                 }
               }
 
@@ -773,11 +1088,14 @@ fun EditPdfCanvas(
                   modifier =
                     Modifier.offset { IntOffset(leftPx, topPx) }
                       .size(width = wDp.coerceAtLeast(24.dp), height = hDp.coerceAtLeast(18.dp))
-                      .clickable { onSelectLayer(layer.id) }
+                      .clickable { latestOnSelectLayer(layer.id) }
                 )
               }
 
               is PdfEditLayer.ShapeLayer -> {
+                val latestShapeLayer by rememberUpdatedState(layer)
+                val latestPageW by rememberUpdatedState(pageWpx)
+                val latestPageH by rememberUpdatedState(pageHpx)
                 val leftPx = (min(layer.startNormX, layer.endNormX) * pageWpx).roundToInt()
                 val topPx = (min(layer.startNormY, layer.endNormY) * pageHpx).roundToInt()
                 val wDp = with(LocalDensity.current) { (abs(layer.endNormX - layer.startNormX) * pageWpx).toDp() }
@@ -787,35 +1105,39 @@ fun EditPdfCanvas(
                     Modifier.offset { IntOffset(leftPx, topPx) }
                       .size(width = wDp.coerceAtLeast(28.dp), height = hDp.coerceAtLeast(24.dp))
                       .pointerInput(layer.id) {
-                        detectTapGestures(onTap = { onSelectLayer(layer.id) })
+                        detectTapGestures(onTap = { latestOnSelectLayer(layer.id) })
                       }
-                      .pointerInput(layer.id, pageWpx, pageHpx) {
+                      .pointerInput(layer.id) {
                         detectDragGestures(
                           onDragStart = {
-                            onSelectLayer(layer.id)
-                            onBeginDragLayer()
+                            latestOnSelectLayer(layer.id)
+                            latestOnBeginDrag()
                           },
                           onDrag = { change, dragAmount ->
                             change.consume()
-                            val dx = dragAmount.x / pageWpx
-                            val dy = dragAmount.y / pageHpx
-                            onDragLayerMove(
-                              layer.copy(
-                                startNormX = (layer.startNormX + dx).coerceIn(0.02f, 0.98f),
-                                startNormY = (layer.startNormY + dy).coerceIn(0.02f, 0.98f),
-                                endNormX = (layer.endNormX + dx).coerceIn(0.02f, 0.98f),
-                                endNormY = (layer.endNormY + dy).coerceIn(0.02f, 0.98f),
+                            val cur = latestShapeLayer
+                            val dx = dragAmount.x / latestPageW
+                            val dy = dragAmount.y / latestPageH
+                            latestOnDragMove(
+                              cur.copy(
+                                startNormX = (cur.startNormX + dx).coerceIn(0.02f, 0.98f),
+                                startNormY = (cur.startNormY + dy).coerceIn(0.02f, 0.98f),
+                                endNormX = (cur.endNormX + dx).coerceIn(0.02f, 0.98f),
+                                endNormY = (cur.endNormY + dy).coerceIn(0.02f, 0.98f),
                               )
                             )
                           },
-                          onDragEnd = { onEndDragLayer() },
-                          onDragCancel = { onEndDragLayer() },
+                          onDragEnd = { latestOnEndDrag() },
+                          onDragCancel = { latestOnEndDrag() },
                         )
                       }
                 )
               }
 
               is PdfEditLayer.RedactionLayer -> {
+                val latestRedactLayer by rememberUpdatedState(layer)
+                val latestPageW by rememberUpdatedState(pageWpx)
+                val latestPageH by rememberUpdatedState(pageHpx)
                 val leftPx = (min(layer.normLeft, layer.normRight) * pageWpx).roundToInt()
                 val topPx = (min(layer.normTop, layer.normBottom) * pageHpx).roundToInt()
                 val wDp = with(LocalDensity.current) { (abs(layer.normRight - layer.normLeft) * pageWpx).toDp() }
@@ -825,35 +1147,180 @@ fun EditPdfCanvas(
                     Modifier.offset { IntOffset(leftPx, topPx) }
                       .size(width = wDp.coerceAtLeast(28.dp), height = hDp.coerceAtLeast(20.dp))
                       .pointerInput(layer.id) {
-                        detectTapGestures(onTap = { onSelectLayer(layer.id) })
+                        detectTapGestures(onTap = { latestOnSelectLayer(layer.id) })
                       }
-                      .pointerInput(layer.id, pageWpx, pageHpx) {
+                      .pointerInput(layer.id) {
                         detectDragGestures(
                           onDragStart = {
-                            onSelectLayer(layer.id)
-                            onBeginDragLayer()
+                            latestOnSelectLayer(layer.id)
+                            latestOnBeginDrag()
                           },
                           onDrag = { change, dragAmount ->
                             change.consume()
-                            val dx = dragAmount.x / pageWpx
-                            val dy = dragAmount.y / pageHpx
-                            onDragLayerMove(
-                              layer.copy(
-                                normLeft = (layer.normLeft + dx).coerceIn(0.01f, 0.99f),
-                                normTop = (layer.normTop + dy).coerceIn(0.01f, 0.99f),
-                                normRight = (layer.normRight + dx).coerceIn(0.01f, 0.99f),
-                                normBottom = (layer.normBottom + dy).coerceIn(0.01f, 0.99f),
+                            val cur = latestRedactLayer
+                            val dx = dragAmount.x / latestPageW
+                            val dy = dragAmount.y / latestPageH
+                            latestOnDragMove(
+                              cur.copy(
+                                normLeft = (cur.normLeft + dx).coerceIn(0.01f, 0.99f),
+                                normTop = (cur.normTop + dy).coerceIn(0.01f, 0.99f),
+                                normRight = (cur.normRight + dx).coerceIn(0.01f, 0.99f),
+                                normBottom = (cur.normBottom + dy).coerceIn(0.01f, 0.99f),
                               )
                             )
                           },
-                          onDragEnd = { onEndDragLayer() },
-                          onDragCancel = { onEndDragLayer() },
+                          onDragEnd = { latestOnEndDrag() },
+                          onDragCancel = { latestOnEndDrag() },
                         )
                       }
                 )
               }
 
               is PdfEditLayer.DoodleLayer -> Unit
+            }
+          }
+
+          // Anchored live inline text editor directly on the PDF page surface
+          inlineEditSession?.let { activeInline ->
+            val focusRequester = remember(activeInline.sessionId) { FocusRequester() }
+            LaunchedEffect(activeInline.sessionId) {
+              runCatching { focusRequester.requestFocus() }
+            }
+            val inlineDensity = LocalDensity.current
+            when (activeInline) {
+              is InlineTextEditSession.ExistingSpan -> {
+                val op = activeInline.draftOp
+                val xPx = (op.normLeft * pageWpx).roundToInt()
+                val yPx = (op.normTop * pageHpx).roundToInt()
+                val spanWDp = with(inlineDensity) { ((op.normRight - op.normLeft) * pageWpx).toDp() }
+                val maxAllowWDp = with(inlineDensity) { ((1f - op.normLeft) * pageWpx).toDp() }
+                val hDp = with(inlineDensity) { ((op.normBottom - op.normTop) * pageHpx).toDp() }
+                val exactFontSp = with(inlineDensity) { (op.fontSizeSp * pxPerPt).coerceAtLeast(6f).toSp() }
+
+                Box(
+                  modifier =
+                    Modifier.offset { IntOffset(xPx, yPx) }
+                      .widthIn(min = spanWDp.coerceAtLeast(36.dp), max = maxAllowWDp.coerceAtLeast(spanWDp))
+                      .heightIn(min = hDp.coerceAtLeast(20.dp))
+                      .background(Color(op.fallbackCoverColorArgb))
+                      .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(3.dp),
+                      )
+                      .padding(horizontal = 2.dp, vertical = 1.dp),
+                  contentAlignment = Alignment.CenterStart,
+                ) {
+                  BasicTextField(
+                    value = op.newText,
+                    onValueChange = { next ->
+                      onInlineDraftOpChange { cur -> cur.copy(newText = next) }
+                    },
+                    textStyle =
+                      TextStyle(
+                        color = Color(op.colorArgb),
+                        fontFamily = resolveComposeFontFamily(op.fontFamily, context, op.importedFontId),
+                        fontSize = exactFontSp,
+                        fontWeight = if (op.isBold) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (op.isItalic) FontStyle.Italic else FontStyle.Normal,
+                        textDecoration = if (op.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                        lineHeight = exactFontSp * op.lineSpacingMultiplier.coerceIn(0.9f, 2f),
+                        textAlign =
+                          when (op.alignment) {
+                            EditorTextAlignment.LEFT -> TextAlign.Start
+                            EditorTextAlignment.CENTER -> TextAlign.Center
+                            EditorTextAlignment.RIGHT -> TextAlign.End
+                          },
+                      ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("inline_pdf_text_input"),
+                  )
+                }
+              }
+
+              is InlineTextEditSession.NewText,
+              is InlineTextEditSession.ExistingTextLayer -> {
+                val draft =
+                  when (activeInline) {
+                    is InlineTextEditSession.NewText -> activeInline.draftLayer
+                    is InlineTextEditSession.ExistingTextLayer -> activeInline.draftLayer
+                    else -> null
+                  }
+                if (draft != null) {
+                  val widthDp = with(inlineDensity) { (draft.widthFraction * pageWpx).toDp() }
+                  val centerXpx = draft.normCenterX * pageWpx
+                  val centerYpx = draft.normCenterY * pageHpx
+                  var measuredHpx by remember(activeInline.sessionId) { mutableIntStateOf(0) }
+                  val estHpx = if (measuredHpx > 0) measuredHpx.toFloat() else (draft.heightFractionHint * pageHpx)
+                  val boxLeftPx = (centerXpx - (draft.widthFraction * pageWpx) * 0.5f).roundToInt()
+                  val boxTopPx = (centerYpx - estHpx * 0.5f).roundToInt()
+                  val scaledFontSp = with(inlineDensity) { (draft.fontSizeSp * pxPerPt).coerceAtLeast(6f).toSp() }
+                  val bgColor =
+                    when {
+                      draft.isBoxed && draft.boxFillColorArgb != null -> Color(draft.boxFillColorArgb)
+                      draft.isReplacementMask && draft.coverColorArgb != null -> Color(draft.coverColorArgb)
+                      else -> Color.Transparent
+                    }
+
+                  Box(
+                    modifier =
+                      Modifier.offset { IntOffset(boxLeftPx, boxTopPx) }
+                        .width(widthDp.coerceAtLeast(68.dp))
+                        .onSizeChanged { measuredHpx = it.height }
+                        .background(bgColor, RoundedCornerShape(4.dp))
+                        .border(
+                          width = 1.2.dp,
+                          color =
+                            if (draft.isBoxed && draft.boxBorderColorArgb != null) Color(draft.boxBorderColorArgb)
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
+                          shape = RoundedCornerShape(4.dp),
+                        )
+                        .padding(horizontal = if (draft.isBoxed) 6.dp else 3.dp, vertical = 3.dp),
+                  ) {
+                    if (draft.text.isEmpty()) {
+                      Text(
+                        text = "Type text…",
+                        color = Color(draft.colorArgb).copy(alpha = 0.42f),
+                        fontFamily = resolveComposeFontFamily(draft.fontFamily, context, draft.importedFontId),
+                        fontSize = scaledFontSp,
+                        fontStyle = if (draft.isItalic) FontStyle.Italic else FontStyle.Normal,
+                        modifier = Modifier.fillMaxWidth(),
+                      )
+                    }
+                    BasicTextField(
+                      value = draft.text,
+                      onValueChange = { next ->
+                        onInlineDraftLayerChange { cur -> cur.copy(text = next) }
+                      },
+                      textStyle =
+                        TextStyle(
+                          color = Color(draft.colorArgb),
+                          fontFamily = resolveComposeFontFamily(draft.fontFamily, context, draft.importedFontId),
+                          fontSize = scaledFontSp,
+                          fontWeight = if (draft.isBold) FontWeight.Bold else FontWeight.Normal,
+                          fontStyle = if (draft.isItalic) FontStyle.Italic else FontStyle.Normal,
+                          textDecoration = if (draft.isUnderline) TextDecoration.Underline else TextDecoration.None,
+                          letterSpacing = draft.letterSpacingEm.em,
+                          lineHeight = scaledFontSp * draft.lineHeightMultiplier,
+                          textAlign =
+                            when (draft.alignment) {
+                              EditorTextAlignment.LEFT -> TextAlign.Start
+                              EditorTextAlignment.CENTER -> TextAlign.Center
+                              EditorTextAlignment.RIGHT -> TextAlign.End
+                            },
+                        ),
+                      cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                      modifier =
+                        Modifier.fillMaxWidth()
+                          .focusRequester(focusRequester)
+                          .testTag("inline_pdf_text_input"),
+                    )
+                  }
+                }
+              }
             }
           }
         }

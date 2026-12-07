@@ -20,13 +20,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -174,8 +180,10 @@ fun ToolWorkspaceScreen(
 
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
           Column {
@@ -210,7 +218,12 @@ fun ToolWorkspaceScreen(
         color = MaterialTheme.colorScheme.surface,
       ) {
         Column(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+              )
+              .padding(horizontal = 16.dp, vertical = 14.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           AnimatedVisibility(
@@ -518,6 +531,7 @@ fun ToolWorkspaceScreen(
         Modifier.fillMaxSize()
           .sketchPaperBackground()
           .padding(innerPadding)
+          .consumeWindowInsets(innerPadding)
           .padding(14.dp),
       contentAlignment = Alignment.Center,
     ) {

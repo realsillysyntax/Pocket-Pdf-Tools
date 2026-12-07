@@ -213,7 +213,6 @@ class RewardSystemRobolectricTest {
       PocketPdfTheme(darkTheme = true) {
         RewardCenterScreen(
           balances = RewardBalances(batchOcrCredits = 5),
-          transactions = emptyList(),
           adLoadState = AdLoadState.Ready,
           consentState =
             ConsentUiState(status = ConsentStatusSummary.OBTAINED, canRequestAds = true),
@@ -252,6 +251,8 @@ class RewardSystemRobolectricTest {
         .performScrollToNode(hasTestTag("reward_card_${rewardType.id}"))
       composeTestRule.onNodeWithTag("reward_card_${rewardType.id}").assertIsDisplayed()
     }
+    composeTestRule.onNodeWithTag("toggle_reward_history_button").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Reward History", substring = true).assertDoesNotExist()
   }
 
   @Test
@@ -260,7 +261,6 @@ class RewardSystemRobolectricTest {
       PocketPdfTheme(darkTheme = false) {
         RewardCenterScreen(
           balances = RewardBalances(),
-          transactions = emptyList(),
           adLoadState = AdLoadState.FailedToLoad("Offline", isNetworkUnavailable = true),
           consentState =
             ConsentUiState(status = ConsentStatusSummary.OBTAINED, canRequestAds = true),

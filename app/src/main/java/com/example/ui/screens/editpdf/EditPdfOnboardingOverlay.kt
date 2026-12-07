@@ -29,10 +29,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -152,12 +151,12 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
           Icons.Rounded.CheckBoxOutlineBlank to "Text Box",
         ),
       target = EditorOnboardingTarget.DOCK_TEXT,
-      dockScrollIndex = 1,
+      dockScrollIndex = 0,
       previewToolMode = EditorToolMode.ADD_TEXT,
     ),
     EditorOnboardingStep(
       id = "replace_ai",
-      sectionBadge = "AI Smart Edit",
+      sectionBadge = "AI Tools",
       title = "Replace Text & AI Font Match",
       description =
         "Detect original PDF text blocks to cover and rewrite them seamlessly. AI Font inspects nearby ink and typography to match style automatically.",
@@ -169,7 +168,7 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
           Icons.Rounded.AutoAwesome to "AI Font",
         ),
       target = EditorOnboardingTarget.DOCK_REPLACE_AI,
-      dockScrollIndex = 3,
+      dockScrollIndex = 4,
       previewToolMode = EditorToolMode.REPLACE_TEXT,
     ),
     EditorOnboardingStep(
@@ -188,7 +187,7 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
           Icons.Rounded.Brush to "Draw",
         ),
       target = EditorOnboardingTarget.DOCK_CREATIVE,
-      dockScrollIndex = 6,
+      dockScrollIndex = 1,
       previewToolMode = EditorToolMode.DRAW,
     ),
     EditorOnboardingStep(
@@ -196,7 +195,7 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
       sectionBadge = "Security & Sign",
       title = "Redact & AI Signature",
       description =
-        "Mask sensitive information with Blackout or Whiteout redaction, or sign documents with AI-assisted contrast and placement.",
+        "Mask sensitive information with Blackout or Whiteout redaction in More Tools, or sign documents with AI-assisted contrast and placement.",
       tip = "Redactions permanently flatten when you preview and save your PDF.",
       icon = Icons.Rounded.Draw,
       toolbarIcons =
@@ -205,7 +204,7 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
           Icons.Rounded.Draw to "AI Sign",
         ),
       target = EditorOnboardingTarget.DOCK_REDACT_SIGN,
-      dockScrollIndex = 8,
+      dockScrollIndex = 2,
       previewToolMode = EditorToolMode.REDACT,
     ),
     EditorOnboardingStep(
@@ -213,7 +212,7 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
       sectionBadge = "History & Export",
       title = "Undo, Pages & Save",
       description =
-        "Step backward or forward anytime with Undo and Redo, tap the page badge or Pages tool to organize pages, then tap Save to export.",
+        "Step backward or forward anytime with Undo and Redo, tap the page badge or Organize Pages to manage pages, then tap Save to export.",
       tip = "Zoom in up to 400% anytime using the pinch gesture or zoom controls.",
       icon = Icons.Rounded.Save,
       toolbarIcons =
@@ -224,7 +223,7 @@ val DEFAULT_EDITOR_ONBOARDING_STEPS: List<EditorOnboardingStep> =
           Icons.Rounded.Save to "Save",
         ),
       target = EditorOnboardingTarget.TOP_ACTIONS,
-      dockScrollIndex = 11,
+      dockScrollIndex = 5,
       previewToolMode = EditorToolMode.SELECT,
     ),
   )
@@ -381,8 +380,7 @@ fun EditPdfOnboardingOverlay(
       Box(
         modifier =
           Modifier.fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(
               start = 16.dp,
               end = 16.dp,

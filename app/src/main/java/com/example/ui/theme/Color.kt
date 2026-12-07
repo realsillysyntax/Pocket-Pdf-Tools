@@ -30,14 +30,14 @@ enum class SketchColorTheme(
   ),
   BAUHAUS_PRINT(
     id = "BAUHAUS_PRINT",
-    displayName = "Bauhaus Print",
-    subtitle = "Gallery cotton white with ultramarine ink & architectural grid",
-    atmosphereTag = "Swiss Editorial",
-    motionTag = "Geometric Snap",
+    displayName = "Alabaster Studio",
+    subtitle = "Pure gallery white with crisp slate surfaces & deep royal cobalt",
+    atmosphereTag = "Classic Clean Light",
+    motionTag = "Crisp Glide",
     previewPrimary = Color(0xFF1D4ED8),
-    previewSecondary = Color(0xFFC82829),
-    previewTertiary = Color(0xFFB45309),
-    previewPaper = Color(0xFFF8F6F0),
+    previewSecondary = Color(0xFF334155),
+    previewTertiary = Color(0xFF0F766E),
+    previewPaper = Color(0xFFF8FAFC),
     defaultDarkMode = false,
   ),
   BOTANICAL_PRESS(
@@ -54,38 +54,38 @@ enum class SketchColorTheme(
   ),
   TERRACOTTA_ATELIER(
     id = "TERRACOTTA_ATELIER",
-    displayName = "Terracotta Atelier",
-    subtitle = "Warm sun-baked parchment with hand-inked cards & kiln clay",
-    atmosphereTag = "Letterpress Studio",
-    motionTag = "Stamp Pulse",
-    previewPrimary = Color(0xFFB44329),
-    previewSecondary = Color(0xFF734A26),
-    previewTertiary = Color(0xFF1F6B61),
-    previewPaper = Color(0xFFFAF3E8),
+    displayName = "Warm Ivory",
+    subtitle = "Editorial soft ivory with crisp white cards & espresso burgundy",
+    atmosphereTag = "Warm Minimal",
+    motionTag = "Soft Settle",
+    previewPrimary = Color(0xFF9E3B2B),
+    previewSecondary = Color(0xFF5C4D42),
+    previewTertiary = Color(0xFF285E54),
+    previewPaper = Color(0xFFFAF8F4),
     defaultDarkMode = false,
   ),
   NOCTURNE_GOUACHE(
     id = "NOCTURNE_GOUACHE",
-    displayName = "Nocturne Gouache",
-    subtitle = "Deep museum canvas slate with antique gold & dusty celadon",
-    atmosphereTag = "Museum Gallery",
-    motionTag = "Velvet Glide",
-    previewPrimary = Color(0xFFE3B35A),
-    previewSecondary = Color(0xFF83C2B2),
-    previewTertiary = Color(0xFFDC8C82),
-    previewPaper = Color(0xFF11151E),
+    displayName = "Obsidian Indigo",
+    subtitle = "Deep midnight obsidian with luminous indigo & cool silver slate",
+    atmosphereTag = "Modern Noir",
+    motionTag = "Silk Glide",
+    previewPrimary = Color(0xFF818CF8),
+    previewSecondary = Color(0xFF38BDF8),
+    previewTertiary = Color(0xFF2DD4BF),
+    previewPaper = Color(0xFF0B0E14),
     defaultDarkMode = true,
   ),
   CYANOTYPE_STUDIO(
     id = "CYANOTYPE_STUDIO",
-    displayName = "Cyanotype Studio",
-    subtitle = "Prussian blueprint paper with chalk-white architectural plates",
-    atmosphereTag = "Architectural Print",
-    motionTag = "Drafting Sweep",
-    previewPrimary = Color(0xFFBCE3FF),
-    previewSecondary = Color(0xFF87C5F5),
-    previewTertiary = Color(0xFFF0BE6D),
-    previewPaper = Color(0xFF0B203B),
+    displayName = "Midnight Sapphire",
+    subtitle = "Deep architectural navy with glacial sapphire & refined slate",
+    atmosphereTag = "Architectural Clean",
+    motionTag = "Fluid Sweep",
+    previewPrimary = Color(0xFF60A5FA),
+    previewSecondary = Color(0xFF38BDF8),
+    previewTertiary = Color(0xFFCBD5E1),
+    previewPaper = Color(0xFF0A111E),
     defaultDarkMode = true,
   );
 
@@ -135,55 +135,55 @@ val SumiOnSurfaceDark = Color(0xFFF3EFE7)
 val SumiOnSurfaceVariantDark = Color(0xFFC4BCB0)
 
 // =============================================================================
-// Terracotta Atelier & Hand-Inked Paper Palette Tokens
+// Warm Ivory Minimal Palette Tokens
 // =============================================================================
-val InkCrimsonLight = Color(0xFFB44329)
-val OnInkCrimsonLight = Color(0xFFFFFDF9)
-val InkCrimsonContainerLight = Color(0xFFF9E2DC)
-val OnInkCrimsonContainerLight = Color(0xFF521509)
+val InkCrimsonLight = Color(0xFF9E3B2B)
+val OnInkCrimsonLight = Color(0xFFFFFFFF)
+val InkCrimsonContainerLight = Color(0xFFF7E4E0)
+val OnInkCrimsonContainerLight = Color(0xFF4D150D)
 
-val InkCobaltLight = Color(0xFF734A26)
-val OnInkCobaltLight = Color(0xFFFFFDF9)
-val InkCobaltContainerLight = Color(0xFFF2E2CF)
-val OnInkCobaltContainerLight = Color(0xFF3B220B)
+val InkCobaltLight = Color(0xFF5C4D42)
+val OnInkCobaltLight = Color(0xFFFFFFFF)
+val InkCobaltContainerLight = Color(0xFFEDE7E1)
+val OnInkCobaltContainerLight = Color(0xFF2B221C)
 
-val InkSageLight = Color(0xFF1F6B61)
-val OnInkSageLight = Color(0xFFFFFDF9)
-val InkSageContainerLight = Color(0xFFD4F0EA)
-val OnInkSageContainerLight = Color(0xFF0B3B35)
+val InkSageLight = Color(0xFF285E54)
+val OnInkSageLight = Color(0xFFFFFFFF)
+val InkSageContainerLight = Color(0xFFD9ECE7)
+val OnInkSageContainerLight = Color(0xFF0E352E)
 
-val SketchPaperLight = Color(0xFFFAF3E8)
-val OnSketchPaperLight = Color(0xFF261B13)
-val SketchCardLight = Color(0xFFFFFDF7)
-val OnSketchCardLight = Color(0xFF261B13)
-val SketchMarginLight = Color(0xFFEFE3D0)
-val OnSketchMarginLight = Color(0xFF5C4938)
-val InkStrokeLight = Color(0xFF3D2B1E)
-val PencilLineLight = Color(0xFFCBBBA4)
+val SketchPaperLight = Color(0xFFFAF8F4)
+val OnSketchPaperLight = Color(0xFF1C1917)
+val SketchCardLight = Color(0xFFFFFFFF)
+val OnSketchCardLight = Color(0xFF1C1917)
+val SketchMarginLight = Color(0xFFF1ECE4)
+val OnSketchMarginLight = Color(0xFF575049)
+val InkStrokeLight = Color(0xFFD6CEC2)
+val PencilLineLight = Color(0xFFE7E1D7)
 
-val InkCoralDark = Color(0xFFF08A72)
-val OnInkCoralDark = Color(0xFF330C04)
-val InkCoralContainerDark = Color(0xFF572216)
-val OnInkCoralContainerDark = Color(0xFFFFE5DF)
+val InkCoralDark = Color(0xFFE88B77)
+val OnInkCoralDark = Color(0xFF240904)
+val InkCoralContainerDark = Color(0xFF4B2118)
+val OnInkCoralContainerDark = Color(0xFFFDE6E1)
 
-val InkSkyDark = Color(0xFFDDB68A)
-val OnInkSkyDark = Color(0xFF2B1A08)
-val InkSkyContainerDark = Color(0xFF47321C)
-val OnInkSkyContainerDark = Color(0xFFFCEFD9)
+val InkSkyDark = Color(0xFFD6C2B0)
+val OnInkSkyDark = Color(0xFF241B14)
+val InkSkyContainerDark = Color(0xFF3A3027)
+val OnInkSkyContainerDark = Color(0xFFF4ECE4)
 
-val InkMintDark = Color(0xFF6EC4B4)
-val OnInkMintDark = Color(0xFF042B24)
-val InkMintContainerDark = Color(0xFF13473E)
-val OnInkMintContainerDark = Color(0xFFD4F5EE)
+val InkMintDark = Color(0xFF72BFB0)
+val OnInkMintDark = Color(0xFF052721)
+val InkMintContainerDark = Color(0xFF163D36)
+val OnInkMintContainerDark = Color(0xFFD8F2EC)
 
-val SketchPadDark = Color(0xFF19130F)
-val OnSketchPadDark = Color(0xFFF6EDE2)
-val SketchCardDark = Color(0xFF241C16)
-val OnSketchCardDark = Color(0xFFF6EDE2)
-val SketchMarginDark = Color(0xFF32271E)
-val OnSketchMarginDark = Color(0xFFC4B3A0)
-val ChalkStrokeDark = Color(0xFFDECBB2)
-val ChalkLineDark = Color(0xFF4F3F32)
+val SketchPadDark = Color(0xFF141210)
+val OnSketchPadDark = Color(0xFFF5F0EA)
+val SketchCardDark = Color(0xFF1D1A17)
+val OnSketchCardDark = Color(0xFFF5F0EA)
+val SketchMarginDark = Color(0xFF27231F)
+val OnSketchMarginDark = Color(0xFFBDB4AA)
+val ChalkStrokeDark = Color(0xFF433C36)
+val ChalkLineDark = Color(0xFF2E2924)
 
 // Semantic Status Accents
 val EmeraldSuccess = Color(0xFF10B981)

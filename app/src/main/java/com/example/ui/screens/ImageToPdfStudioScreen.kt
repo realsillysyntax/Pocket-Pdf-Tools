@@ -16,25 +16,37 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -55,21 +67,30 @@ import androidx.compose.material.icons.automirrored.rounded.RotateLeft
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -90,6 +111,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,24 +119,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import com.example.pdf.CompressionQuality
 import com.example.pdf.EditablePdfImage
 import com.example.pdf.ImageAdjustments
+import com.example.pdf.ImageCropRect
 import com.example.pdf.ImageFilterPreset
+import com.example.pdf.ImagePdfLayoutMath
+import com.example.pdf.ImageScaleMode
 import com.example.pdf.ImageToPdfProcessor
 import com.example.pdf.ImageToPdfSettings
 import com.example.pdf.PdfOrientationOption
@@ -131,6 +169,8 @@ import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
 import java.io.File
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -145,15 +185,25 @@ private enum class StudioStage {
 fun ImageToPdfStudioScreen(
   onBack: () -> Unit,
   onConvertToPdf: (List<EditablePdfImage>, ImageToPdfSettings) -> Unit,
+  initialImages: List<EditablePdfImage> = emptyList(),
+  initialSettings: ImageToPdfSettings? = null,
+  editingProjectId: String? = null,
+  onSaveToExistingPdf: ((List<EditablePdfImage>, ImageToPdfSettings, String) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val reducedMotion = rememberPrefersReducedMotion()
 
-  var stage by remember { mutableStateOf(StudioStage.SELECTION) }
-  val images = remember { mutableStateListOf<EditablePdfImage>() }
+  var stage by remember {
+    mutableStateOf(if (initialImages.isNotEmpty()) StudioStage.PAGES else StudioStage.SELECTION)
+  }
+  val images = remember {
+    mutableStateListOf<EditablePdfImage>().apply { addAll(initialImages) }
+  }
   var activeEditIndex by remember { mutableIntStateOf(0) }
   var showAdjustPanel by remember { mutableStateOf(false) }
+  var cropTargetIndex by remember { mutableStateOf<Int?>(null) }
+  var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
 
   // Processing progress overlay when tapping DONE
   var isProcessingDone by remember { mutableStateOf(false) }
@@ -167,39 +217,83 @@ fun ImageToPdfStudioScreen(
     val stamp = PocketDateFormatters.formatFileStamp()
     "Image to PDF $stamp"
   }
-  var pdfFileName by remember { mutableStateOf(defaultName) }
-  var passwordEnabled by remember { mutableStateOf(false) }
-  var passwordText by remember { mutableStateOf("") }
-  var whiteMargins by remember { mutableStateOf(true) }
-  var compression by remember { mutableStateOf(CompressionQuality.MEDIUM) }
-  var pageSize by remember { mutableStateOf(PdfPageSizeOption.A4) }
-  var orientation by remember { mutableStateOf(PdfOrientationOption.AUTO) }
+  var pdfFileName by remember { mutableStateOf(initialSettings?.fileName ?: defaultName) }
+  var passwordEnabled by remember { mutableStateOf(initialSettings?.passwordEnabled ?: false) }
+  var passwordText by remember { mutableStateOf(initialSettings?.password ?: "") }
+  var whiteMargins by remember { mutableStateOf(initialSettings?.whiteMargins ?: true) }
+  var compression by remember { mutableStateOf(initialSettings?.compression ?: CompressionQuality.MEDIUM) }
+  var pageSize by remember { mutableStateOf(initialSettings?.pageSize ?: PdfPageSizeOption.A4) }
+  var orientation by remember { mutableStateOf(initialSettings?.orientation ?: PdfOrientationOption.AUTO) }
+  var scaleMode by remember { mutableStateOf(initialSettings?.scaleMode ?: ImageScaleMode.FIT) }
+
+  var appliedInitialProjectKey by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(editingProjectId, initialImages, initialSettings) {
+    if (editingProjectId != null && appliedInitialProjectKey != editingProjectId && initialImages.isNotEmpty()) {
+      appliedInitialProjectKey = editingProjectId
+      images.clear()
+      images.addAll(initialImages)
+      initialSettings?.let { s ->
+        pdfFileName = s.fileName
+        passwordEnabled = s.passwordEnabled
+        passwordText = s.password
+        whiteMargins = s.whiteMargins
+        compression = s.compression
+        pageSize = s.pageSize
+        orientation = s.orientation
+        scaleMode = s.scaleMode
+      }
+      stage = StudioStage.PAGES
+    }
+  }
 
   var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+  var pendingInsertIndex by remember { mutableIntStateOf(-1) }
+  var pendingReplaceIndex by remember { mutableIntStateOf(-1) }
 
-  fun appendUris(uris: List<Uri>) {
-    uris.forEach { uri ->
-      val name = ImageToPdfProcessor.resolveImageDisplayName(context, uri, images.size)
-      images.add(
+  fun insertUrisAt(uris: List<Uri>, insertIndex: Int) {
+    if (uris.isEmpty()) return
+    val baseIdx = images.size
+    val mapped =
+      uris.mapIndexed { offset, uri ->
+        val name = ImageToPdfProcessor.resolveImageDisplayName(context, uri, baseIdx + offset)
         EditablePdfImage(
           id = UUID.randomUUID().toString(),
           uri = uri,
           displayName = name,
         )
-      )
-    }
+      }
+    val safeIndex =
+      if (insertIndex in 0..images.size) insertIndex else images.size
+    images.addAll(safeIndex, mapped)
   }
 
   val galleryPickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
-      if (uris.isNotEmpty()) appendUris(uris)
+      val idx = pendingInsertIndex
+      pendingInsertIndex = -1
+      if (uris.isNotEmpty()) insertUrisAt(uris, idx)
+    }
+
+  val replaceImageLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+      val idx = pendingReplaceIndex
+      pendingReplaceIndex = -1
+      if (uri != null && idx in images.indices) {
+        val name = ImageToPdfProcessor.resolveImageDisplayName(context, uri, idx)
+        images[idx] =
+          EditablePdfImage(
+            id = UUID.randomUUID().toString(),
+            uri = uri,
+            displayName = name,
+          )
+      }
     }
 
   val cameraLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
       val uri = pendingCameraUri
       pendingCameraUri = null
-      if (success && uri != null) appendUris(listOf(uri))
+      if (success && uri != null) insertUrisAt(listOf(uri), images.size)
     }
 
   fun launchCameraCapture() {
@@ -210,17 +304,37 @@ fun ImageToPdfStudioScreen(
     runCatching { cameraLauncher.launch(uri) }.onFailure { pendingCameraUri = null }
   }
 
-  fun launchGalleryPicker() {
+  fun launchGalleryPicker(insertAtIndex: Int = images.size) {
+    pendingInsertIndex = insertAtIndex
     galleryPickerLauncher.launch(
       PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     )
   }
 
+  fun launchReplaceImage(targetIndex: Int) {
+    pendingReplaceIndex = targetIndex
+    replaceImageLauncher.launch(
+      PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+    )
+  }
+
+  fun buildCurrentSettings(overrideName: String? = null): ImageToPdfSettings =
+    ImageToPdfSettings(
+      fileName = (overrideName ?: pdfFileName).ifBlank { defaultName },
+      passwordEnabled = passwordEnabled,
+      password = passwordText,
+      whiteMargins = whiteMargins,
+      compression = compression,
+      pageSize = pageSize,
+      orientation = orientation,
+      scaleMode = scaleMode,
+    )
+
   BackHandler {
     when (stage) {
       StudioStage.SELECTION -> onBack()
       StudioStage.EDITOR -> stage = StudioStage.SELECTION
-      StudioStage.PAGES -> stage = StudioStage.EDITOR
+      StudioStage.PAGES -> if (editingProjectId != null) onBack() else stage = StudioStage.EDITOR
     }
   }
 
@@ -235,7 +349,7 @@ fun ImageToPdfStudioScreen(
           images = images,
           onBack = onBack,
           onLaunchCamera = ::launchCameraCapture,
-          onLaunchGallery = ::launchGalleryPicker,
+          onLaunchGallery = { launchGalleryPicker(images.size) },
           onRemoveImage = { idx -> if (idx in images.indices) images.removeAt(idx) },
           onImport = {
             if (images.isNotEmpty()) {
@@ -261,17 +375,11 @@ fun ImageToPdfStudioScreen(
             isProcessing = isProcessingDone,
             processingStep = processingStep,
             onBack = { stage = StudioStage.SELECTION },
-            onDeleteCurrent = {
-              images.removeAt(safeIdx)
-              if (images.isEmpty()) {
-                stage = StudioStage.SELECTION
-              } else {
-                activeEditIndex = safeIdx.coerceAtMost(images.lastIndex)
-              }
-            },
+            onDeleteCurrent = { pendingDeleteIndex = safeIdx },
             onPrev = { if (safeIdx > 0) activeEditIndex = safeIdx - 1 },
             onNext = { if (safeIdx < images.lastIndex) activeEditIndex = safeIdx + 1 },
             onUpdateItem = { updated -> images[safeIdx] = updated },
+            onOpenCrop = { cropTargetIndex = safeIdx },
             onToggleAdjust = { showAdjustPanel = !showAdjustPanel },
             onDone = {
               if (!isProcessingDone) {
@@ -279,7 +387,7 @@ fun ImageToPdfStudioScreen(
                   isProcessingDone = true
                   for (i in images.indices) {
                     processingStep = i + 1
-                    delay(80)
+                    delay(60)
                   }
                   isProcessingDone = false
                   stage = StudioStage.PAGES
@@ -294,32 +402,89 @@ fun ImageToPdfStudioScreen(
         PagesStageScreen(
           title = pdfFileName,
           images = images,
-          onBack = { stage = StudioStage.EDITOR },
+          isReeditingProject = editingProjectId != null,
+          onBack = { if (editingProjectId != null) onBack() else stage = StudioStage.EDITOR },
           onEditPage = { idx ->
             activeEditIndex = idx
             showAdjustPanel = false
             stage = StudioStage.EDITOR
           },
-          onMoveLeft = { idx ->
-            if (idx > 0) {
-              val item = images.removeAt(idx)
-              images.add(idx - 1, item)
+          onRotatePage = { idx ->
+            if (idx in images.indices) {
+              val cur = images[idx]
+              images[idx] = cur.copy(rotationDegrees = (cur.rotationDegrees + 90) % 360)
             }
           },
-          onMoveRight = { idx ->
-            if (idx < images.lastIndex) {
-              val item = images.removeAt(idx)
-              images.add(idx + 1, item)
+          onCropPage = { idx -> cropTargetIndex = idx },
+          onDuplicatePage = { idx ->
+            if (idx in images.indices) {
+              val cur = images[idx]
+              images.add(idx + 1, cur.copy(id = UUID.randomUUID().toString()))
             }
           },
-          onRemovePage = { idx ->
-            if (idx in images.indices) images.removeAt(idx)
-            if (images.isEmpty()) stage = StudioStage.SELECTION
+          onReplacePage = { idx -> launchReplaceImage(idx) },
+          onInsertImagesAt = { insertIdx -> launchGalleryPicker(insertIdx) },
+          onMovePage = { fromIdx, toIdx ->
+            if (fromIdx in images.indices && toIdx in images.indices && fromIdx != toIdx) {
+              val moved = images.removeAt(fromIdx)
+              images.add(toIdx, moved)
+            }
           },
-          onAddMoreImages = ::launchGalleryPicker,
+          onRequestDeletePage = { idx -> pendingDeleteIndex = idx },
+          onAddMoreImages = { launchGalleryPicker(images.size) },
           onConvertClick = { showConvertSheet = true },
         )
       }
+    }
+  }
+
+  cropTargetIndex?.let { idx ->
+    val target = images.getOrNull(idx)
+    if (target != null) {
+      ImageStudioCropDialog(
+        item = target,
+        onApplyCrop = { nextCropRect ->
+          images[idx] = target.copy(cropRect = nextCropRect)
+          cropTargetIndex = null
+        },
+        onDismiss = { cropTargetIndex = null },
+      )
+    } else {
+      cropTargetIndex = null
+    }
+  }
+
+  pendingDeleteIndex?.let { idx ->
+    val target = images.getOrNull(idx)
+    if (target != null) {
+      AlertDialog(
+        onDismissRequest = { pendingDeleteIndex = null },
+        modifier = Modifier.testTag("studio_delete_confirm_dialog"),
+        title = { Text("Remove Page ${idx + 1}?", fontWeight = FontWeight.Bold) },
+        text = { Text("Remove \"${target.displayName}\" from this PDF project?") },
+        confirmButton = {
+          PocketActionButton(
+            onClick = {
+              pendingDeleteIndex = null
+              if (idx in images.indices) {
+                images.removeAt(idx)
+                if (images.isEmpty()) {
+                  stage = StudioStage.SELECTION
+                } else {
+                  activeEditIndex = activeEditIndex.coerceAtMost(images.lastIndex)
+                }
+              }
+            },
+            text = "Remove",
+            modifier = Modifier.testTag("page_delete_confirm_button"),
+          )
+        },
+        dismissButton = {
+          TextButton(onClick = { pendingDeleteIndex = null }) { Text("Cancel") }
+        },
+      )
+    } else {
+      pendingDeleteIndex = null
     }
   }
 
@@ -343,21 +508,27 @@ fun ImageToPdfStudioScreen(
         onPageSizeChange = { pageSize = it },
         orientation = orientation,
         onOrientationChange = { orientation = it },
+        scaleMode = scaleMode,
+        onScaleModeChange = { scaleMode = it },
+        canUpdateExisting = editingProjectId != null && onSaveToExistingPdf != null,
         onPreview = {
           showConvertSheet = false
           showPreviewDialog = true
         },
+        onUpdateExisting = {
+          val pid = editingProjectId ?: return@ConvertSettingsSheetContent
+          val settings = buildCurrentSettings()
+          showConvertSheet = false
+          onSaveToExistingPdf?.invoke(images.toList(), settings, pid)
+        },
         onConvert = {
-          val settings =
-            ImageToPdfSettings(
-              fileName = pdfFileName.ifBlank { defaultName },
-              passwordEnabled = passwordEnabled,
-              password = passwordText,
-              whiteMargins = whiteMargins,
-              compression = compression,
-              pageSize = pageSize,
-              orientation = orientation,
-            )
+          val copyName =
+            if (editingProjectId != null && pdfFileName.trim() == initialSettings?.fileName?.trim()) {
+              "${pdfFileName.trim()} Copy"
+            } else {
+              pdfFileName
+            }
+          val settings = buildCurrentSettings(copyName)
           showConvertSheet = false
           onConvertToPdf(images.toList(), settings)
         },
@@ -371,21 +542,20 @@ fun ImageToPdfStudioScreen(
       whiteMargins = whiteMargins,
       pageSize = pageSize,
       orientation = orientation,
+      scaleMode = scaleMode,
+      canUpdateExisting = editingProjectId != null && onSaveToExistingPdf != null,
       onBackToSettings = {
         showPreviewDialog = false
         showConvertSheet = true
       },
+      onUpdateExisting = {
+        val pid = editingProjectId ?: return@PdfPreviewDialog
+        val settings = buildCurrentSettings()
+        showPreviewDialog = false
+        onSaveToExistingPdf?.invoke(images.toList(), settings, pid)
+      },
       onConvertNow = {
-        val settings =
-          ImageToPdfSettings(
-            fileName = pdfFileName.ifBlank { defaultName },
-            passwordEnabled = passwordEnabled,
-            password = passwordText,
-            whiteMargins = whiteMargins,
-            compression = compression,
-            pageSize = pageSize,
-            orientation = orientation,
-          )
+        val settings = buildCurrentSettings()
         showPreviewDialog = false
         onConvertToPdf(images.toList(), settings)
       },
@@ -406,8 +576,10 @@ private fun SelectionStageScreen(
 ) {
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = { Text("Image Selection", fontWeight = FontWeight.Bold) },
         navigationIcon = {
@@ -437,7 +609,12 @@ private fun SelectionStageScreen(
         color = MaterialTheme.colorScheme.surface,
       ) {
         Column(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+              )
+              .padding(horizontal = 12.dp, vertical = 10.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           if (images.isNotEmpty()) {
@@ -505,9 +682,8 @@ private fun SelectionStageScreen(
       contentPadding = PaddingValues(12.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding),
     ) {
-      // Tile 1: Camera Capture
       item {
         val camInteraction = remember { MutableInteractionSource() }
         Surface(
@@ -537,7 +713,6 @@ private fun SelectionStageScreen(
         }
       }
 
-      // Tile 2: Add from Gallery / Albums (Android Photo Picker)
       item {
         val galleryInteraction = remember { MutableInteractionSource() }
         Surface(
@@ -567,7 +742,6 @@ private fun SelectionStageScreen(
         }
       }
 
-      // Selected Images with numbered badges (1, 2, 3...)
       itemsIndexed(images, key = { _, item -> item.id }) { idx, item ->
         Box(
           modifier =
@@ -630,24 +804,34 @@ private fun EditorStageScreen(
   onPrev: () -> Unit,
   onNext: () -> Unit,
   onUpdateItem: (EditablePdfImage) -> Unit,
+  onOpenCrop: () -> Unit,
   onToggleAdjust: () -> Unit,
   onDone: () -> Unit,
 ) {
   val context = LocalContext.current
   val reducedMotion = rememberPrefersReducedMotion()
-  var previewBitmap by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
-  var thumbBitmap by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
+  var orientedPreviewBitmap by remember(item.id) { mutableStateOf<Bitmap?>(null) }
+  var thumbBitmap by remember(item.uri, item.rotationDegrees, item.cropRect) { mutableStateOf<Bitmap?>(null) }
   var showBeforeOriginal by remember(item.id) { mutableStateOf(false) }
-  val animatedRotation by
-    animateFloatAsState(
-      targetValue = item.rotationDegrees.toFloat(),
-      animationSpec = PocketMotionSpecs.quickSpring(reducedMotion),
-      label = "editor_image_rotation",
-    )
 
-  LaunchedEffect(item.uri) {
-    previewBitmap = ImageToPdfProcessor.decodeSampledBitmap(context, item.uri, maxDimensionPx = 1280)
-    thumbBitmap = ImageToPdfProcessor.decodeSampledBitmap(context, item.uri, maxDimensionPx = 140)
+  // Rotate & crop bitmap directly BEFORE layout so 90°/270° rotated images expand to fill container cleanly!
+  LaunchedEffect(item.uri, item.rotationDegrees, item.cropRect) {
+    orientedPreviewBitmap =
+      ImageToPdfProcessor.renderEditedBitmap(
+        context = context,
+        item = item,
+        maxDimensionPx = 1280,
+        applyColorEffects = false,
+        flattenTransparentOnWhite = true,
+      )
+    thumbBitmap =
+      ImageToPdfProcessor.renderEditedBitmap(
+        context = context,
+        item = item,
+        maxDimensionPx = 140,
+        applyColorEffects = false,
+        flattenTransparentOnWhite = true,
+      )
   }
 
   val liveColorFilter =
@@ -662,8 +846,10 @@ private fun EditorStageScreen(
 
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
           Text(
@@ -698,12 +884,13 @@ private fun EditorStageScreen(
                   filter = ImageFilterPreset.ORIGINAL,
                   rotationDegrees = 0,
                   adjustments = ImageAdjustments(),
+                  cropRect = ImageCropRect(),
                 )
               )
             },
             modifier = Modifier.size(48.dp).testTag("editor_reset_all"),
           ) {
-            Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset filter and adjustments")
+            Icon(Icons.Rounded.RestartAlt, contentDescription = "Reset filter, crop, and adjustments")
           }
           PocketBounceIconButton(onClick = onDeleteCurrent, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Rounded.Delete, contentDescription = "Delete image")
@@ -712,9 +899,8 @@ private fun EditorStageScreen(
       )
     },
   ) { innerPadding ->
-    Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+    Box(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
       Column(modifier = Modifier.fillMaxSize()) {
-        // Main Live Image Preview + Floating < 1/N > pill + Before/After badge
         Box(
           modifier =
             Modifier.weight(1f)
@@ -724,7 +910,7 @@ private fun EditorStageScreen(
           contentAlignment = Alignment.Center,
         ) {
           AnimatedContent(
-            targetState = Pair(item.id, previewBitmap),
+            targetState = Pair(item.id, orientedPreviewBitmap),
             transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
             label = "editor_preview_page_swap",
           ) { (_, bmp) ->
@@ -734,9 +920,7 @@ private fun EditorStageScreen(
                 contentDescription = item.displayName,
                 colorFilter = liveColorFilter,
                 contentScale = ContentScale.Fit,
-                modifier =
-                  Modifier.fillMaxSize()
-                    .graphicsLayer { rotationZ = animatedRotation },
+                modifier = Modifier.fillMaxSize(),
               )
             }
           }
@@ -804,9 +988,15 @@ private fun EditorStageScreen(
           }
         }
 
-        // Adjust Sliders Panel OR 10-Filter Live Carousel
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
-          Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+          Column(
+            modifier =
+              Modifier.fillMaxWidth()
+                .windowInsetsPadding(
+                  WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                )
+                .padding(vertical = 8.dp)
+          ) {
             AnimatedContent(
               targetState = showAdjustPanel,
               transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
@@ -857,7 +1047,7 @@ private fun EditorStageScreen(
                           .testTag("filter_${preset.name.lowercase()}"),
                     ) {
                       Box(
-                        modifier = Modifier.fillMaxWidth().height(56.dp).background(Color.DarkGray),
+                        modifier = Modifier.fillMaxWidth().height(56.dp).background(Color.White),
                         contentAlignment = Alignment.Center,
                       ) {
                         thumbBitmap?.let { tBmp ->
@@ -898,9 +1088,9 @@ private fun EditorStageScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Bottom Editing Toolbar: Left | Right | Adjust | DONE
+            // Bottom Editing Toolbar: Left | Right | Crop | Adjust | DONE
             Row(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -908,13 +1098,26 @@ private fun EditorStageScreen(
                 icon = Icons.AutoMirrored.Rounded.RotateLeft,
                 label = "Left",
                 tag = "editor_rotate_left",
-                onClick = { onUpdateItem(item.copy(rotationDegrees = (item.rotationDegrees - 90) % 360)) },
+                onClick = {
+                  val nextRot = ((item.rotationDegrees - 90) % 360 + 360) % 360
+                  onUpdateItem(item.copy(rotationDegrees = nextRot))
+                },
               )
               EditorToolIcon(
                 icon = Icons.AutoMirrored.Rounded.RotateRight,
                 label = "Right",
                 tag = "editor_rotate_right",
-                onClick = { onUpdateItem(item.copy(rotationDegrees = (item.rotationDegrees + 90) % 360)) },
+                onClick = {
+                  val nextRot = (item.rotationDegrees + 90) % 360
+                  onUpdateItem(item.copy(rotationDegrees = nextRot))
+                },
+              )
+              EditorToolIcon(
+                icon = Icons.Rounded.Crop,
+                label = "Crop",
+                highlighted = !item.cropRect.isFullImage,
+                tag = "editor_crop_button",
+                onClick = onOpenCrop,
               )
               EditorToolIcon(
                 icon = Icons.Rounded.Tune,
@@ -979,6 +1182,215 @@ private fun EditorStageScreen(
 }
 
 @Composable
+private fun ImageStudioCropDialog(
+  item: EditablePdfImage,
+  onApplyCrop: (ImageCropRect) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  val density = LocalDensity.current
+  var uncroppedBitmap by remember(item.uri, item.rotationDegrees) { mutableStateOf<Bitmap?>(null) }
+
+  LaunchedEffect(item.uri, item.rotationDegrees) {
+    uncroppedBitmap =
+      ImageToPdfProcessor.renderEditedBitmap(
+        context = context,
+        item = item.copy(cropRect = ImageCropRect()),
+        maxDimensionPx = 960,
+        applyColorEffects = false,
+        flattenTransparentOnWhite = true,
+      )
+  }
+
+  var displayRect by remember(item.id, item.cropRect, item.rotationDegrees) {
+    mutableStateOf(ImageToPdfProcessor.rotateCropRect(item.cropRect, item.rotationDegrees))
+  }
+  var imageContainerSize by remember { mutableStateOf(IntSize.Zero) }
+  var activeDragCorner by remember { mutableIntStateOf(-1) } // 0=TL, 1=TR, 2=BL, 3=BR, 4=MOVE
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    modifier = Modifier.testTag("editor_crop_dialog"),
+    title = { Text("Crop Image", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        val bmp = uncroppedBitmap
+        val bmpAspect =
+          if (bmp != null) (bmp.width.toFloat() / bmp.height.coerceAtLeast(1)).coerceIn(0.35f, 2.8f)
+          else 0.75f
+
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .heightIn(max = 280.dp)
+              .background(Color.Black.copy(alpha = 0.08f), RoundedCornerShape(10.dp))
+              .padding(8.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier =
+              Modifier.aspectRatio(bmpAspect)
+                .fillMaxSize()
+                .onSizeChanged { imageContainerSize = it }
+                .pointerInput(item.id) {
+                  detectDragGestures(
+                    onDragStart = { start ->
+                      val w = size.width.toFloat().coerceAtLeast(1f)
+                      val h = size.height.toFloat().coerceAtLeast(1f)
+                      val r = displayRect
+                      val corners =
+                        listOf(
+                          Offset(r.left * w, r.top * h),
+                          Offset(r.right * w, r.top * h),
+                          Offset(r.left * w, r.bottom * h),
+                          Offset(r.right * w, r.bottom * h),
+                        )
+                      val tolPx = with(density) { 28.dp.toPx() }
+                      val nearestIdx =
+                        corners
+                          .mapIndexed { idx, pt -> idx to (pt - start).getDistance() }
+                          .minByOrNull { it.second }
+                          ?.takeIf { it.second <= tolPx }
+                          ?.first
+                      activeDragCorner =
+                        nearestIdx
+                          ?: if (
+                            start.x in (r.left * w)..(r.right * w) &&
+                            start.y in (r.top * h)..(r.bottom * h)
+                          ) 4 else -1
+                    },
+                    onDragEnd = { activeDragCorner = -1 },
+                    onDragCancel = { activeDragCorner = -1 },
+                    onDrag = { change, dragAmount ->
+                      change.consume()
+                      val w = imageContainerSize.width.toFloat().coerceAtLeast(1f)
+                      val h = imageContainerSize.height.toFloat().coerceAtLeast(1f)
+                      val dx = dragAmount.x / w
+                      val dy = dragAmount.y / h
+                      val cur = displayRect
+                      val minSpan = 0.12f
+                      displayRect =
+                        when (activeDragCorner) {
+                          0 -> cur.copy(
+                            left = (cur.left + dx).coerceIn(0f, cur.right - minSpan),
+                            top = (cur.top + dy).coerceIn(0f, cur.bottom - minSpan),
+                          )
+                          1 -> cur.copy(
+                            right = (cur.right + dx).coerceIn(cur.left + minSpan, 1f),
+                            top = (cur.top + dy).coerceIn(0f, cur.bottom - minSpan),
+                          )
+                          2 -> cur.copy(
+                            left = (cur.left + dx).coerceIn(0f, cur.right - minSpan),
+                            bottom = (cur.bottom + dy).coerceIn(cur.top + minSpan, 1f),
+                          )
+                          3 -> cur.copy(
+                            right = (cur.right + dx).coerceIn(cur.left + minSpan, 1f),
+                            bottom = (cur.bottom + dy).coerceIn(cur.top + minSpan, 1f),
+                          )
+                          4 -> {
+                            val spanW = cur.right - cur.left
+                            val spanH = cur.bottom - cur.top
+                            val nl = (cur.left + dx).coerceIn(0f, 1f - spanW)
+                            val nt = (cur.top + dy).coerceIn(0f, 1f - spanH)
+                            ImageCropRect(nl, nt, nl + spanW, nt + spanH)
+                          }
+                          else -> cur
+                        }.normalized()
+                    },
+                  )
+                },
+          ) {
+            if (bmp != null) {
+              Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Crop preview",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            Canvas(modifier = Modifier.fillMaxSize()) {
+              val cl = displayRect.left * size.width
+              val ct = displayRect.top * size.height
+              val cr = displayRect.right * size.width
+              val cb = displayRect.bottom * size.height
+              val scrim = Color.Black.copy(alpha = 0.48f)
+              drawRect(scrim, topLeft = Offset.Zero, size = Size(size.width, ct))
+              drawRect(scrim, topLeft = Offset(0f, cb), size = Size(size.width, size.height - cb))
+              drawRect(scrim, topLeft = Offset(0f, ct), size = Size(cl, cb - ct))
+              drawRect(scrim, topLeft = Offset(cr, ct), size = Size(size.width - cr, cb - ct))
+
+              drawRect(
+                color = Color.White,
+                topLeft = Offset(cl, ct),
+                size = Size(cr - cl, cb - ct),
+                style = Stroke(width = 2.5.dp.toPx()),
+              )
+              val rHandle = 6.dp.toPx()
+              listOf(
+                Offset(cl, ct),
+                Offset(cr, ct),
+                Offset(cl, cb),
+                Offset(cr, cb),
+              ).forEach { corner ->
+                drawCircle(color = Color.White, radius = rHandle, center = corner)
+                drawCircle(color = Color(0xFF1E3A8A), radius = rHandle * 0.55f, center = corner)
+              }
+            }
+          }
+        }
+
+        // Aspect Presets + Reset
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          val presets = listOf(
+            "Reset" to ImageCropRect(0f, 0f, 1f, 1f),
+            "1:1" to ImageCropRect(0.15f, 0.15f, 0.85f, 0.85f),
+            "Center" to ImageCropRect(0.10f, 0.12f, 0.90f, 0.88f),
+          )
+          presets.forEach { (label, rectPreset) ->
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant,
+              modifier =
+                Modifier.weight(1f)
+                  .clip(RoundedCornerShape(8.dp))
+                  .clickable { displayRect = rectPreset }
+                  .testTag("crop_preset_${label.lowercase().replace(":", "_")}"),
+            ) {
+              Text(
+                text = label,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(vertical = 8.dp),
+              )
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      PocketActionButton(
+        onClick = {
+          val sourceRect =
+            ImageToPdfProcessor.inverseRotateCropRect(displayRect, item.rotationDegrees)
+          onApplyCrop(sourceRect)
+        },
+        text = "Apply Crop",
+        modifier = Modifier.testTag("editor_crop_apply_button"),
+      )
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Cancel") }
+    },
+  )
+}
+
+@Composable
 private fun EditorToolIcon(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   label: String,
@@ -994,7 +1406,7 @@ private fun EditorToolIcon(
       Modifier.pocketPressScale(interactionSource, pressedScale = 0.90f, reducedMotion = reducedMotion)
         .clip(RoundedCornerShape(10.dp))
         .clickable(interactionSource = interactionSource, indication = ripple(), onClick = onClick)
-        .padding(horizontal = 10.dp, vertical = 4.dp)
+        .padding(horizontal = 8.dp, vertical = 4.dp)
         .testTag(tag),
   ) {
     Icon(
@@ -1088,32 +1500,60 @@ private fun AdjustSliderRow(
 private fun PagesStageScreen(
   title: String,
   images: List<EditablePdfImage>,
+  isReeditingProject: Boolean,
   onBack: () -> Unit,
   onEditPage: (Int) -> Unit,
-  onMoveLeft: (Int) -> Unit,
-  onMoveRight: (Int) -> Unit,
-  onRemovePage: (Int) -> Unit,
+  onRotatePage: (Int) -> Unit,
+  onCropPage: (Int) -> Unit,
+  onDuplicatePage: (Int) -> Unit,
+  onReplacePage: (Int) -> Unit,
+  onInsertImagesAt: (Int) -> Unit,
+  onMovePage: (Int, Int) -> Unit,
+  onRequestDeletePage: (Int) -> Unit,
   onAddMoreImages: () -> Unit,
   onConvertClick: () -> Unit,
 ) {
   val reducedMotion = rememberPrefersReducedMotion()
   val addMoreInteraction = remember { MutableInteractionSource() }
+  val tileBounds = remember { mutableStateMapOf<String, Rect>() }
+  var draggedItemId by remember { mutableStateOf<String?>(null) }
+  var dragOffset by remember { mutableStateOf(Offset.Zero) }
+
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
-          Text(
-            text = title,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            fontWeight = FontWeight.Bold,
-          )
+          Column {
+            Text(
+              text = title,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              text = "Hold & drag pages to reorder • ${images.size} page(s)",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
         },
         navigationIcon = {
           PocketBounceIconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+          }
+        },
+        actions = {
+          TextButton(
+            onClick = { onInsertImagesAt(0) },
+            modifier = Modifier.testTag("pages_insert_beginning_button"),
+          ) {
+            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(2.dp))
+            Text("Start")
           }
         },
       )
@@ -1121,7 +1561,12 @@ private fun PagesStageScreen(
     bottomBar = {
       Surface(tonalElevation = 6.dp, shadowElevation = 8.dp) {
         Row(
-          modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+              )
+              .padding(horizontal = 16.dp, vertical = 12.dp),
           horizontalArrangement = Arrangement.spacedBy(12.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1132,14 +1577,15 @@ private fun PagesStageScreen(
             contentPadding = PaddingValues(0.dp),
             modifier =
               Modifier.size(48.dp)
-                .pocketPressScale(addMoreInteraction, reducedMotion = reducedMotion),
+                .pocketPressScale(addMoreInteraction, reducedMotion = reducedMotion)
+                .testTag("pages_add_more_bottom_button"),
           ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Add more images")
+            Icon(Icons.Rounded.Add, contentDescription = "Add more images at end")
           }
           PocketActionButton(
             onClick = onConvertClick,
             enabled = images.isNotEmpty(),
-            text = "Convert to PDF",
+            text = if (isReeditingProject) "Save / Export PDF" else "Convert to PDF",
             idleIcon = Icons.Rounded.PictureAsPdf,
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier.weight(1f).height(48.dp).testTag("pages_convert_to_pdf_button"),
@@ -1153,14 +1599,69 @@ private fun PagesStageScreen(
       contentPadding = PaddingValues(14.dp),
       horizontalArrangement = Arrangement.spacedBy(12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding),
     ) {
       itemsIndexed(images, key = { _, item -> item.id }) { idx, item ->
+        val isDragging = draggedItemId == item.id
+        var showPageMenu by remember(item.id) { mutableStateOf(false) }
+
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = MaterialTheme.colorScheme.surfaceVariant,
-          border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.fillMaxWidth().animateItem(),
+          shadowElevation = if (isDragging) 12.dp else 1.dp,
+          border =
+            BorderStroke(
+              width = if (isDragging) 2.2.dp else 1.2.dp,
+              color = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+            ),
+          modifier =
+            Modifier.fillMaxWidth()
+              .zIndex(if (isDragging) 10f else 0f)
+              .then(if (isDragging) Modifier else Modifier.animateItem())
+              .onGloballyPositioned { coords ->
+                tileBounds[item.id] = coords.boundsInParent()
+              }
+              .offset {
+                if (isDragging) IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt())
+                else IntOffset.Zero
+              }
+              .pointerInput(item.id) {
+                detectDragGesturesAfterLongPress(
+                  onDragStart = {
+                    draggedItemId = item.id
+                    dragOffset = Offset.Zero
+                  },
+                  onDragEnd = {
+                    draggedItemId = null
+                    dragOffset = Offset.Zero
+                  },
+                  onDragCancel = {
+                    draggedItemId = null
+                    dragOffset = Offset.Zero
+                  },
+                  onDrag = { change, dragAmount ->
+                    change.consume()
+                    dragOffset += dragAmount
+                    val activeBounds = tileBounds[item.id] ?: return@detectDragGesturesAfterLongPress
+                    val activeCenter = activeBounds.center + dragOffset
+                    val currentIndex = images.indexOfFirst { it.id == item.id }
+                    if (currentIndex == -1) return@detectDragGesturesAfterLongPress
+                    val hoveredEntry =
+                      tileBounds.entries.firstOrNull { (otherId, rect) ->
+                        otherId != item.id && rect.contains(activeCenter)
+                      }
+                    if (hoveredEntry != null) {
+                      val targetIndex = images.indexOfFirst { it.id == hoveredEntry.key }
+                      if (targetIndex in images.indices && targetIndex != currentIndex) {
+                        val deltaBounds = hoveredEntry.value.topLeft - activeBounds.topLeft
+                        onMovePage(currentIndex, targetIndex)
+                        dragOffset -= deltaBounds
+                      }
+                    }
+                  },
+                )
+              }
+              .testTag("studio_page_card_$idx"),
         ) {
           Column {
             Box(
@@ -1173,13 +1674,23 @@ private fun PagesStageScreen(
               ImageThumb(
                 item = item,
                 maxDim = 420,
-                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(4.dp),
               )
               PocketStatusPill(
                 text = "Page ${idx + 1}",
-                containerColor = Color.Black.copy(alpha = 0.68f),
+                containerColor = Color.Black.copy(alpha = 0.72f),
                 contentColor = Color.White,
-                modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                modifier =
+                  Modifier.align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .testTag("studio_page_badge_$idx"),
+              )
+              Icon(
+                Icons.Rounded.DragIndicator,
+                contentDescription = "Hold and drag to reorder",
+                tint = Color.Black.copy(alpha = 0.55f),
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).size(18.dp),
               )
               Box(
                 contentAlignment = Alignment.TopEnd,
@@ -1187,7 +1698,8 @@ private fun PagesStageScreen(
                   Modifier.align(Alignment.TopEnd)
                     .size(48.dp)
                     .clip(CircleShape)
-                    .clickable { onRemovePage(idx) },
+                    .clickable { onRequestDeletePage(idx) }
+                    .testTag("studio_page_delete_$idx"),
               ) {
                 Surface(
                   shape = CircleShape,
@@ -1211,9 +1723,9 @@ private fun PagesStageScreen(
               horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
               PocketBounceIconButton(
-                onClick = { onMoveLeft(idx) },
+                onClick = { onMovePage(idx, idx - 1) },
                 enabled = idx > 0,
-                modifier = Modifier.weight(1f).height(48.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("studio_page_move_left_$idx"),
               ) {
                 Icon(
                   Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
@@ -1222,9 +1734,9 @@ private fun PagesStageScreen(
                 )
               }
               PocketBounceIconButton(
-                onClick = { onMoveRight(idx) },
+                onClick = { onMovePage(idx, idx + 1) },
                 enabled = idx < images.lastIndex,
-                modifier = Modifier.weight(1f).height(48.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("studio_page_move_right_$idx"),
               ) {
                 Icon(
                   Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -1234,7 +1746,7 @@ private fun PagesStageScreen(
               }
               PocketBounceIconButton(
                 onClick = { onEditPage(idx) },
-                modifier = Modifier.weight(1f).height(48.dp),
+                modifier = Modifier.weight(1f).height(48.dp).testTag("studio_page_edit_$idx"),
               ) {
                 Icon(
                   Icons.Rounded.Edit,
@@ -1242,12 +1754,98 @@ private fun PagesStageScreen(
                   modifier = Modifier.size(18.dp),
                 )
               }
+              Box(modifier = Modifier.weight(1f)) {
+                PocketBounceIconButton(
+                  onClick = { showPageMenu = true },
+                  modifier = Modifier.fillMaxWidth().height(48.dp).testTag("studio_page_menu_$idx"),
+                ) {
+                  Icon(
+                    Icons.Rounded.MoreVert,
+                    contentDescription = "Page options",
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+                DropdownMenu(
+                  expanded = showPageMenu,
+                  onDismissRequest = { showPageMenu = false },
+                ) {
+                  DropdownMenuItem(
+                    text = { Text("Rotate 90°") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null) },
+                    onClick = {
+                      showPageMenu = false
+                      onRotatePage(idx)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Crop Image") },
+                    leadingIcon = { Icon(Icons.Rounded.Crop, contentDescription = null) },
+                    onClick = {
+                      showPageMenu = false
+                      onCropPage(idx)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Duplicate Page") },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                    onClick = {
+                      showPageMenu = false
+                      onDuplicatePage(idx)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Replace Image") },
+                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
+                    onClick = {
+                      showPageMenu = false
+                      onReplacePage(idx)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Insert Images After") },
+                    leadingIcon = { Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null) },
+                    onClick = {
+                      showPageMenu = false
+                      onInsertImagesAt(idx + 1)
+                    },
+                  )
+                  if (idx > 0) {
+                    DropdownMenuItem(
+                      text = { Text("Move to First") },
+                      leadingIcon = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = null) },
+                      onClick = {
+                        showPageMenu = false
+                        onMovePage(idx, 0)
+                      },
+                    )
+                  }
+                  if (idx < images.lastIndex) {
+                    DropdownMenuItem(
+                      text = { Text("Move to Last") },
+                      leadingIcon = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
+                      onClick = {
+                        showPageMenu = false
+                        onMovePage(idx, images.lastIndex)
+                      },
+                    )
+                  }
+                  DropdownMenuItem(
+                    text = { Text("Delete Page", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = {
+                      Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                    },
+                    onClick = {
+                      showPageMenu = false
+                      onRequestDeletePage(idx)
+                    },
+                  )
+                }
+              }
             }
           }
         }
       }
 
-      // "+ Add Images" tile
       item {
         Surface(
           shape = RoundedCornerShape(14.dp),
@@ -1291,17 +1889,26 @@ private fun ConvertSettingsSheetContent(
   onPageSizeChange: (PdfPageSizeOption) -> Unit,
   orientation: PdfOrientationOption,
   onOrientationChange: (PdfOrientationOption) -> Unit,
+  scaleMode: ImageScaleMode,
+  onScaleModeChange: (ImageScaleMode) -> Unit,
+  canUpdateExisting: Boolean,
   onPreview: () -> Unit,
+  onUpdateExisting: () -> Unit,
   onConvert: () -> Unit,
 ) {
   Column(
     modifier =
       Modifier.fillMaxWidth()
         .verticalScroll(rememberScrollState())
+        .imePadding()
         .padding(horizontal = 20.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Text("Convert to PDF", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Text(
+      text = if (canUpdateExisting) "Update or Save Copy" else "Convert to PDF",
+      style = MaterialTheme.typography.headlineSmall,
+      fontWeight = FontWeight.Bold,
+    )
 
     OutlinedTextField(
       value = fileName,
@@ -1311,10 +1918,6 @@ private fun ConvertSettingsSheetContent(
       modifier = Modifier.fillMaxWidth().testTag("convert_filename_input"),
     )
 
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      Icon(Icons.Rounded.Lock, contentDescription = null)
-      Text("Password Protection", style = MaterialTheme.typography.titleSmall)
-    }
     Row(
       modifier = Modifier.fillMaxWidth().clickable { onPasswordEnabledChange(!passwordEnabled) },
       verticalAlignment = Alignment.CenterVertically,
@@ -1339,7 +1942,10 @@ private fun ConvertSettingsSheetContent(
 
     // White Margins
     Row(
-      modifier = Modifier.fillMaxWidth().clickable { onWhiteMarginsChange(!whiteMargins) },
+      modifier =
+        Modifier.fillMaxWidth()
+          .clickable { onWhiteMarginsChange(!whiteMargins) }
+          .testTag("white_margins_row"),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1347,7 +1953,37 @@ private fun ConvertSettingsSheetContent(
         Icon(Icons.Rounded.CropFree, contentDescription = null)
         Text("White Margins", style = MaterialTheme.typography.titleSmall)
       }
-      Checkbox(checked = whiteMargins, onCheckedChange = onWhiteMarginsChange)
+      Checkbox(
+        checked = whiteMargins,
+        onCheckedChange = onWhiteMarginsChange,
+        modifier = Modifier.testTag("white_margins_checkbox"),
+      )
+    }
+
+    // Image Scaling
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Icon(Icons.Rounded.AspectRatio, contentDescription = null, modifier = Modifier.size(20.dp))
+      Text("Image Scaling", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      items(ImageScaleMode.entries) { mode ->
+        val selected = scaleMode == mode
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+          modifier =
+            Modifier.clip(RoundedCornerShape(10.dp))
+              .clickable { onScaleModeChange(mode) }
+              .testTag("scale_mode_${mode.name.lowercase()}"),
+        ) {
+          Text(
+            text = mode.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          )
+        }
+      }
     }
 
     // Compression Settings
@@ -1388,7 +2024,10 @@ private fun ConvertSettingsSheetContent(
         Surface(
           shape = RoundedCornerShape(10.dp),
           color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-          modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onPageSizeChange(opt) },
+          modifier =
+            Modifier.clip(RoundedCornerShape(10.dp))
+              .clickable { onPageSizeChange(opt) }
+              .testTag("page_size_${opt.name.lowercase()}"),
         ) {
           Text(
             text = opt.label,
@@ -1414,7 +2053,8 @@ private fun ConvertSettingsSheetContent(
           modifier =
             Modifier.weight(1f)
               .clip(RoundedCornerShape(10.dp))
-              .clickable { onOrientationChange(opt) },
+              .clickable { onOrientationChange(opt) }
+              .testTag("orientation_${opt.name.lowercase()}"),
         ) {
           Text(
             text = opt.label,
@@ -1429,25 +2069,60 @@ private fun ConvertSettingsSheetContent(
 
     Spacer(Modifier.height(6.dp))
 
-    // PREVIEW & CONVERT Buttons
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      PocketOutlinedActionButton(
-        onClick = onPreview,
-        text = "PREVIEW",
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.weight(1f).height(48.dp).testTag("convert_preview_button"),
-      )
-      PocketActionButton(
-        onClick = onConvert,
-        enabled = fileName.isNotBlank() && (!passwordEnabled || password.trim().length >= 3),
-        text = "CONVERT",
-        idleIcon = Icons.Rounded.PictureAsPdf,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier.weight(1f).height(48.dp).testTag("convert_confirm_button"),
-      )
+    val isInputValid = fileName.isNotBlank() && (!passwordEnabled || password.trim().length >= 3)
+    if (canUpdateExisting) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PocketActionButton(
+          onClick = onUpdateExisting,
+          enabled = isInputValid,
+          text = "Save (Update Original PDF)",
+          idleIcon = Icons.Rounded.Save,
+          shape = RoundedCornerShape(24.dp),
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("convert_update_existing_button"),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          PocketOutlinedActionButton(
+            onClick = onPreview,
+            text = "PREVIEW",
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("convert_preview_button"),
+          )
+          PocketOutlinedActionButton(
+            onClick = onConvert,
+            enabled = isInputValid,
+            text = "Save As Copy",
+            idleIcon = Icons.Rounded.PictureAsPdf,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.weight(1f).height(48.dp).testTag("convert_confirm_button"),
+          )
+        }
+      }
+    } else {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        PocketOutlinedActionButton(
+          onClick = onPreview,
+          text = "PREVIEW",
+          shape = RoundedCornerShape(24.dp),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("convert_preview_button"),
+        )
+        PocketActionButton(
+          onClick = onConvert,
+          enabled = isInputValid,
+          text = "CONVERT",
+          idleIcon = Icons.Rounded.PictureAsPdf,
+          shape = RoundedCornerShape(24.dp),
+          modifier = Modifier.weight(1f).height(48.dp).testTag("convert_confirm_button"),
+        )
+      }
     }
   }
 }
@@ -1458,17 +2133,14 @@ private fun PdfPreviewDialog(
   whiteMargins: Boolean,
   pageSize: PdfPageSizeOption,
   orientation: PdfOrientationOption,
+  scaleMode: ImageScaleMode,
+  canUpdateExisting: Boolean,
   onBackToSettings: () -> Unit,
+  onUpdateExisting: () -> Unit,
   onConvertNow: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val aspectRatio =
-    when (orientation) {
-      PdfOrientationOption.LANDSCAPE -> 1.41f
-      PdfOrientationOption.PORTRAIT -> 0.71f
-      PdfOrientationOption.AUTO -> 0.75f
-    }
-
+  val context = LocalContext.current
   AlertDialog(
     onDismissRequest = onDismiss,
     modifier = Modifier.testTag("pdf_preview_dialog"),
@@ -1479,27 +2151,68 @@ private fun PdfPreviewDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         itemsIndexed(images, key = { _, item -> item.id }) { idx, item ->
+          var renderedBmp by remember(item.uri, item.rotationDegrees, item.cropRect, item.filter, item.adjustments) {
+            mutableStateOf<Bitmap?>(null)
+          }
+          LaunchedEffect(item.uri, item.rotationDegrees, item.cropRect, item.filter, item.adjustments) {
+            renderedBmp =
+              ImageToPdfProcessor.renderEditedBitmap(
+                context = context,
+                item = item,
+                maxDimensionPx = 640,
+                applyColorEffects = true,
+                flattenTransparentOnWhite = true,
+              )
+          }
+          val bmp = renderedBmp
+          val placement =
+            remember(bmp?.width, bmp?.height, pageSize, orientation, whiteMargins, scaleMode) {
+              ImagePdfLayoutMath.computePagePlacement(
+                imageWidth = bmp?.width ?: 595,
+                imageHeight = bmp?.height ?: 842,
+                pageSize = pageSize,
+                orientation = orientation,
+                whiteMargins = whiteMargins,
+                scaleMode = scaleMode,
+              )
+            }
+
           Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Surface(
               color = Color.White,
               shadowElevation = 4.dp,
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-              modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio),
+              modifier = Modifier.fillMaxWidth().aspectRatio(placement.pageAspectRatio),
             ) {
-              Box(
-                modifier = Modifier.fillMaxSize().padding(if (whiteMargins) 16.dp else 0.dp),
-                contentAlignment = Alignment.Center,
-              ) {
-                ImageThumb(
-                  item = item,
-                  maxDim = 640,
-                  modifier = Modifier.fillMaxSize(),
-                  contentScale = ContentScale.Fit,
-                )
+              BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                val contentAreaLeft = (placement.marginPt / placement.pageWidthPt) * maxWidth.value
+                val contentAreaTop = (placement.marginPt / placement.pageHeightPt) * maxHeight.value
+                val contentAreaW = (placement.availWidthPt / placement.pageWidthPt) * maxWidth.value
+                val contentAreaH = (placement.availHeightPt / placement.pageHeightPt) * maxHeight.value
+
+                Box(
+                  modifier =
+                    Modifier.offset(x = contentAreaLeft.dp, y = contentAreaTop.dp)
+                      .size(width = contentAreaW.dp, height = contentAreaH.dp)
+                      .let { if (placement.clipToContentBounds) it.clipToBounds() else it },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  if (bmp != null) {
+                    val imgW = (placement.drawWidthPt / placement.pageWidthPt) * this@BoxWithConstraints.maxWidth.value
+                    val imgH = (placement.drawHeightPt / placement.pageHeightPt) * this@BoxWithConstraints.maxHeight.value
+                    Image(
+                      bitmap = bmp.asImageBitmap(),
+                      contentDescription = item.displayName,
+                      contentScale =
+                        if (scaleMode == ImageScaleMode.FILL) ContentScale.FillBounds else ContentScale.Fit,
+                      modifier = Modifier.size(width = imgW.dp, height = imgH.dp),
+                    )
+                  }
+                }
               }
             }
             Text(
-              text = "Page ${idx + 1}",
+              text = "Page ${idx + 1} • ${scaleMode.label}",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(top = 4.dp),
@@ -1509,7 +2222,11 @@ private fun PdfPreviewDialog(
       }
     },
     confirmButton = {
-      PocketActionButton(onClick = onConvertNow, text = "CONVERT", idleIcon = Icons.Rounded.PictureAsPdf)
+      if (canUpdateExisting) {
+        PocketActionButton(onClick = onUpdateExisting, text = "SAVE", idleIcon = Icons.Rounded.Save)
+      } else {
+        PocketActionButton(onClick = onConvertNow, text = "CONVERT", idleIcon = Icons.Rounded.PictureAsPdf)
+      }
     },
     dismissButton = {
       TextButton(onClick = onBackToSettings) { Text("Settings") }
@@ -1525,9 +2242,18 @@ private fun ImageThumb(
   contentScale: ContentScale = ContentScale.Crop,
 ) {
   val context = LocalContext.current
-  var bitmap by remember(item.uri, maxDim) { mutableStateOf<Bitmap?>(null) }
-  LaunchedEffect(item.uri, maxDim) {
-    bitmap = ImageToPdfProcessor.decodeSampledBitmap(context, item.uri, maxDimensionPx = maxDim)
+  var bitmap by remember(item.uri, item.rotationDegrees, item.cropRect, maxDim) {
+    mutableStateOf<Bitmap?>(null)
+  }
+  LaunchedEffect(item.uri, item.rotationDegrees, item.cropRect, maxDim) {
+    bitmap =
+      ImageToPdfProcessor.renderEditedBitmap(
+        context = context,
+        item = item,
+        maxDimensionPx = maxDim,
+        applyColorEffects = false,
+        flattenTransparentOnWhite = true,
+      )
   }
   val colorFilter =
     remember(item.filter, item.adjustments) {
@@ -1541,7 +2267,7 @@ private fun ImageThumb(
       contentDescription = item.displayName,
       colorFilter = colorFilter,
       contentScale = contentScale,
-      modifier = modifier.graphicsLayer { rotationZ = item.rotationDegrees.toFloat() },
+      modifier = modifier,
     )
   } else {
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant))

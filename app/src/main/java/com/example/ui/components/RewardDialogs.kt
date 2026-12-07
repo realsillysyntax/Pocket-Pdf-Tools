@@ -369,23 +369,11 @@ fun AdDisplayResultDialog(
         },
         title = { Text("Reward Unlocked!") },
         text = {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-              text = displayState.message,
-              style = MaterialTheme.typography.bodyLarge,
-              fontWeight = FontWeight.Medium,
-            )
-            Text(
-              text = "Verified by Google Mobile Ads SDK and saved locally to your Reward History.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-              text = "Tx ID: ${displayState.transactionId.take(12)}...",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
-          }
+          Text(
+            text = displayState.message,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+          )
         },
         confirmButton = {
           PocketActionButton(

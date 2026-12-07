@@ -14,14 +14,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CallMerge
@@ -31,8 +35,11 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FilterAltOff
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -54,12 +61,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.ManagedPdfEntity
+import com.example.document.DocumentFamily
+import com.example.document.DocumentFormat
+import com.example.storage.StorageAccessStatus
 import com.example.ui.components.PdfDocumentRowCard
 import com.example.ui.components.PdfSortOrder
 import com.example.ui.components.PdfToolAction
 import com.example.ui.components.PocketEmptyStateCard
 import com.example.ui.components.PocketInlineSearchBar
 import com.example.ui.components.PocketStatusPill
+import com.example.ui.components.StorageAccessStatusSection
 import com.example.ui.components.ToolLauncherController
 import com.example.ui.components.sortPdfList
 import com.example.ui.theme.LocalAppStrings
@@ -74,6 +85,10 @@ import com.example.ui.theme.rememberPrefersReducedMotion
 
 private enum class FileFilterCategory {
   ALL,
+  FAVORITES,
+  OFFICE,
+  TEXT,
+  IMAGES,
   SCANNED,
   CONVERTED,
   LOCKED,
@@ -90,6 +105,13 @@ fun FilesScreen(
   onMergeSelected: (List<ManagedPdfEntity>, String) -> Unit,
   onDeleteSelected: (List<ManagedPdfEntity>) -> Unit,
   onDeletePdf: (ManagedPdfEntity) -> Unit,
+  unreadNotificationCount: Int = 0,
+  onOpenNotifications: (() -> Unit)? = null,
+  storageAccessStatus: StorageAccessStatus? = null,
+  onRequestStorageAccess: (() -> Unit)? = null,
+  onSyncConnectedFolder: (() -> Unit)? = null,
+  onToggleFavorite: ((ManagedPdfEntity) -> Unit)? = null,
+  onConvertToPdf: ((ManagedPdfEntity) -> Unit)? = null,
 ) {
   val strings = LocalAppStrings.current
   val reducedMotion = rememberPrefersReducedMotion()
@@ -107,6 +129,20 @@ fun FilesScreen(
       val byCategory =
         when (filter) {
           FileFilterCategory.ALL -> pdfs
+          FileFilterCategory.FAVORITES -> pdfs.filter { it.isFavorite }
+          FileFilterCategory.OFFICE ->
+            pdfs.filter {
+              DocumentFormat.fromManagedEntity(it).family in setOf(
+                DocumentFamily.WORD,
+                DocumentFamily.SPREADSHEET,
+                DocumentFamily.PRESENTATION,
+                DocumentFamily.OPENDOCUMENT,
+              )
+            }
+          FileFilterCategory.TEXT ->
+            pdfs.filter { DocumentFormat.fromManagedEntity(it).family == DocumentFamily.TEXT }
+          FileFilterCategory.IMAGES ->
+            pdfs.filter { DocumentFormat.fromManagedEntity(it).family == DocumentFamily.IMAGE }
           FileFilterCategory.SCANNED ->
             pdfs.filter {
               it.displayName.contains("Scan", ignoreCase = true) ||
@@ -128,10 +164,13 @@ fun FilesScreen(
       sortPdfList(bySearch, sortOrder)
     }
 
-  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+  Box(
+    modifier = Modifier.fillMaxSize().imePadding(),
+    contentAlignment = Alignment.TopCenter,
+  ) {
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 680.dp).testTag("files_screen_list"),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       // Top Header
@@ -215,6 +254,55 @@ fun FilesScreen(
                     showSortMenu = false
                   },
                 )
+                DropdownMenuItem(
+                  text = { Text(strings.sortType) },
+                  onClick = {
+                    sortOrder = PdfSortOrder.TYPE_ASC
+                    showSortMenu = false
+                  },
+                )
+              }
+            }
+            if (onOpenNotifications != null) {
+              Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                PocketBounceIconButton(
+                  onClick = onOpenNotifications,
+                  modifier = Modifier.size(48.dp).testTag("files_notifications_button"),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (unreadNotificationCount > 0) Icons.Rounded.NotificationsActive
+                      else Icons.Outlined.Notifications,
+                    contentDescription =
+                      if (unreadNotificationCount > 0) {
+                        "Notifications, $unreadNotificationCount unread"
+                      } else {
+                        "Notifications"
+                      },
+                    tint =
+                      if (unreadNotificationCount > 0) Color(0xFF4F46E5)
+                      else MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+                if (unreadNotificationCount > 0) {
+                  Box(
+                    modifier =
+                      Modifier.align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF7C3AED))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .testTag("files_notifications_badge"),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = if (unreadNotificationCount > 99) "99+" else "$unreadNotificationCount",
+                      color = Color.White,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
               }
             }
             PocketBounceIconButton(
@@ -247,6 +335,10 @@ fun FilesScreen(
             remember(strings) {
               listOf(
                 FileFilterCategory.ALL to strings.filterAll,
+                FileFilterCategory.FAVORITES to "Favorites",
+                FileFilterCategory.OFFICE to "Office & ODF",
+                FileFilterCategory.TEXT to "Text & Web",
+                FileFilterCategory.IMAGES to "Images",
                 FileFilterCategory.SCANNED to strings.filterScanned,
                 FileFilterCategory.CONVERTED to strings.filterConverted,
                 FileFilterCategory.LOCKED to strings.filterLocked,
@@ -307,7 +399,31 @@ fun FilesScreen(
               modifier = Modifier.testTag("images_to_pdf_button"),
             )
           }
+          if (storageAccessStatus?.hasStoragePermission == true && onSyncConnectedFolder != null) {
+            item {
+              PocketTonalActionButton(
+                onClick = onSyncConnectedFolder,
+                text = "Sync Folder",
+                idleIcon = Icons.Rounded.FolderOpen,
+                border = inkBorder,
+                colors = btnColors,
+                modifier = Modifier.testTag("files_sync_folder_button"),
+              )
+            }
+          }
         }
+        }
+      }
+
+      if (storageAccessStatus != null && !storageAccessStatus.hasStoragePermission && onRequestStorageAccess != null) {
+        item(key = "files_storage_access_prompt") {
+          SubtleEntranceBox(visible = hasEntered, delayMillis = 120) {
+            StorageAccessStatusSection(
+              status = storageAccessStatus,
+              onRequestStorageAccess = onRequestStorageAccess,
+              modifier = Modifier.testTag("files_storage_access_card"),
+            )
+          }
         }
       }
 
@@ -445,6 +561,8 @@ fun FilesScreen(
             onRename = { target -> toolController.startRenamePdf(target) },
             onExport = { target -> toolController.exportPdf(target) },
             onDelete = onDeletePdf,
+            onToggleFavorite = onToggleFavorite,
+            onConvertToPdf = onConvertToPdf,
             modifier = Modifier.animateItem(),
           )
         }

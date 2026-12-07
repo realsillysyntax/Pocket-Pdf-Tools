@@ -256,7 +256,7 @@ fun BookScannerStudioScreen(
                 )
               }
               Text(
-                text = "Uses Android Photo Picker & private camera cache — no storage permission needed. You can add more pages anytime.",
+                text = "Uses Android Photo Picker — no storage permission needed.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -270,7 +270,7 @@ fun BookScannerStudioScreen(
               seed = 502,
               icon = Icons.Rounded.DocumentScanner,
               title = "Add photographs of book pages",
-              subtitle = "Import multiple pages at once or shoot page by page. Next, inspect quality, apply clean scan enhancement, extract text, and review before book formatting.",
+              subtitle = "Capture or import pages, enhance scans, and extract text.",
               primaryCtaText = "Camera",
               primaryCtaIcon = Icons.Rounded.CameraAlt,
               onPrimaryCta = ::launchCameraCapture,

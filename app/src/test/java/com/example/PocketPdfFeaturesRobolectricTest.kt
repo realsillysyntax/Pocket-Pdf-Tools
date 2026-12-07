@@ -36,7 +36,6 @@ import com.example.ui.ViewerLaunchMode
 import com.example.ui.components.SettingsAndLanguageDialog
 import com.example.ui.components.rememberToolLauncherController
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.KEY_TOOLS_NEW_BADGES_SEEN
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.AppLanguage
@@ -270,14 +269,7 @@ class PocketPdfFeaturesRobolectricTest {
   }
 
   @Test
-  fun `tools screen shows NEW badge only once on first visit and hides permanently afterwards`() {
-    val prefs =
-      composeTestRule.activity.applicationContext.getSharedPreferences(
-        "pocket_pdf_prefs",
-        Context.MODE_PRIVATE,
-      )
-    prefs.edit().remove(KEY_TOOLS_NEW_BADGES_SEEN).commit()
-
+  fun `tools screen permanently omits NEW badges while keeping all tools visible`() {
     var showTools by mutableStateOf(true)
     composeTestRule.setContent {
       PocketPdfTheme(darkTheme = true) {
@@ -299,34 +291,30 @@ class PocketPdfFeaturesRobolectricTest {
     composeTestRule
       .onNodeWithTag("tools_screen_list")
       .performScrollToNode(hasTestTag("tool_card_photo_to_text"))
-    composeTestRule.onNodeWithTag("tool_new_badge_photo_to_text").assertIsDisplayed()
-
-    composeTestRule
-      .onNodeWithTag("tools_screen_list")
-      .performScrollToNode(hasTestTag("tool_card_pdf_to_ppt"))
-    composeTestRule.onNodeWithTag("tool_new_badge_pdf_to_ppt").assertIsDisplayed()
-
-    // Leave Tools and return
-    composeTestRule.runOnUiThread { showTools = false }
-    composeTestRule.waitForIdle()
-    composeTestRule.runOnUiThread { showTools = true }
-    composeTestRule.waitForIdle()
-
-    composeTestRule
-      .onNodeWithTag("tools_screen_list")
-      .performScrollToNode(hasTestTag("tool_card_photo_to_text"))
+    composeTestRule.onNodeWithTag("tool_card_photo_to_text").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_new_badge_photo_to_text").assertDoesNotExist()
+    composeTestRule.onNodeWithText("NEW").assertDoesNotExist()
 
     composeTestRule
       .onNodeWithTag("tools_screen_list")
       .performScrollToNode(hasTestTag("tool_card_pdf_to_ppt"))
+    composeTestRule.onNodeWithTag("tool_card_pdf_to_ppt").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_new_badge_pdf_to_ppt").assertDoesNotExist()
 
     composeTestRule
       .onNodeWithTag("tools_screen_list")
       .performScrollToNode(hasTestTag("tool_card_book_maker"))
+    composeTestRule.onNodeWithTag("tool_card_book_maker").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_new_badge_book_maker").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("tool_card_edit_pdf").assertIsDisplayed()
     composeTestRule.onNodeWithTag("tool_new_badge_edit_pdf").assertDoesNotExist()
+
+    // Leave Tools and return; badges stay omitted
+    composeTestRule.runOnUiThread { showTools = false }
+    composeTestRule.waitForIdle()
+    composeTestRule.runOnUiThread { showTools = true }
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("NEW").assertDoesNotExist()
   }
 
   @Test

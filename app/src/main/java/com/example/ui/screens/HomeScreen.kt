@@ -20,14 +20,18 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CallMerge
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -64,9 +69,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.Surface
 import androidx.compose.ui.unit.dp
 import com.example.data.ManagedPdfEntity
+import com.example.document.DocumentFormat
 import com.example.ui.components.PdfDocumentRowCard
+import com.example.ui.components.PocketStatusPill
 import com.example.ui.components.PdfSortOrder
 import com.example.ui.components.PdfToolAction
 import com.example.ui.components.PocketEmptyStateCard
@@ -88,7 +96,6 @@ import com.example.ui.theme.PocketOutlinedActionButton
 import com.example.ui.theme.PocketTonalActionButton
 import com.example.ui.theme.SketchCard
 import com.example.ui.theme.SketchDivider
-import com.example.ui.theme.SketchStickerBadge
 import com.example.ui.theme.SubtleEntranceBox
 import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
@@ -113,6 +120,11 @@ fun HomeScreen(
   onMergeSelected: (List<ManagedPdfEntity>, String) -> Unit,
   onDeleteSelected: (List<ManagedPdfEntity>) -> Unit,
   onDeletePdf: (ManagedPdfEntity) -> Unit,
+  unreadNotificationCount: Int = 0,
+  onOpenNotifications: (() -> Unit)? = null,
+  onToggleFavorite: ((ManagedPdfEntity) -> Unit)? = null,
+  onConvertToPdf: ((ManagedPdfEntity) -> Unit)? = null,
+  onViewUpdateChangelog: ((Int) -> Unit)? = null,
 ) {
   val strings = LocalAppStrings.current
   val reducedMotion = rememberPrefersReducedMotion()
@@ -124,6 +136,14 @@ fun HomeScreen(
   val selectedIds = remember { mutableStateListOf<Long>() }
   var hasEntered by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) { hasEntered = true }
+
+  val recentDocuments =
+    remember(pdfs) {
+      pdfs
+        .filter { it.lastOpenedAtMs > 0L }
+        .sortedByDescending { it.lastOpenedAtMs }
+        .take(5)
+    }
 
   val filteredPdfs =
     remember(pdfs, searchQuery, sortOrder) {
@@ -147,10 +167,13 @@ fun HomeScreen(
       )
     }
 
-  Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+  Box(
+    modifier = Modifier.fillMaxSize().imePadding(),
+    contentAlignment = Alignment.TopCenter,
+  ) {
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 680.dp).testTag("home_screen_list"),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       // Top Bar: Brand Header + Rewards, Search & Settings
@@ -166,15 +189,57 @@ fun HomeScreen(
               style = MaterialTheme.typography.headlineMedium,
               fontWeight = FontWeight.Bold,
             )
-            Text(
-              text =
-                if (pdfs.isEmpty()) "Offline PDF studio ready"
-                else "${pdfs.size} document${if (pdfs.size == 1) "" else "s"} in workspace",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (pdfs.isNotEmpty()) {
+              Text(
+                text = "${pdfs.size} document${if (pdfs.size == 1) "" else "s"} in workspace",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
           Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onOpenNotifications != null) {
+              Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                PocketBounceIconButton(
+                  onClick = onOpenNotifications,
+                  modifier = Modifier.size(48.dp).testTag("home_notifications_button"),
+                ) {
+                  Icon(
+                    imageVector =
+                      if (unreadNotificationCount > 0) Icons.Rounded.NotificationsActive
+                      else Icons.Outlined.Notifications,
+                    contentDescription =
+                      if (unreadNotificationCount > 0) {
+                        "Notifications, $unreadNotificationCount unread"
+                      } else {
+                        "Notifications"
+                      },
+                    tint =
+                      if (unreadNotificationCount > 0) androidx.compose.ui.graphics.Color(0xFF4F46E5)
+                      else MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+                if (unreadNotificationCount > 0) {
+                  Box(
+                    modifier =
+                      Modifier.align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 6.dp)
+                        .clip(CircleShape)
+                        .background(androidx.compose.ui.graphics.Color(0xFF7C3AED))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .testTag("home_notifications_badge"),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(
+                      text = if (unreadNotificationCount > 99) "99+" else "$unreadNotificationCount",
+                      color = androidx.compose.ui.graphics.Color.White,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
+            }
             PocketBounceIconButton(
               onClick = onOpenRewards,
               modifier = Modifier.size(48.dp).testTag("home_rewards_button"),
@@ -241,6 +306,7 @@ fun HomeScreen(
           onLater = onDismissOptionalUpdate,
           onRestartToInstall = onCompleteFlexibleUpdate,
           onRetryCheck = onRetryUpdateCheck,
+          onViewChangelog = onViewUpdateChangelog,
         )
       }
 
@@ -258,7 +324,6 @@ fun HomeScreen(
             )
             HomeBookMakerHeroCard(
               title = strings.bookMaker,
-              badgeText = strings.newBadge,
               modifier = Modifier.weight(1f).fillMaxHeight(),
               onClick = { toolController.triggerTool(PdfToolAction.BOOK_MAKER) },
             )
@@ -285,6 +350,51 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f),
                     onClick = { toolController.triggerTool(action) },
                   )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (recentDocuments.isNotEmpty()) {
+        item(key = "home_recent_strip") {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+              text = "Recent Documents",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(recentDocuments, key = { it.id }) { doc ->
+                val fmt = DocumentFormat.fromManagedEntity(doc)
+                Surface(
+                  onClick = { onOpenPdf(doc.id) },
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.surface,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  modifier = Modifier.testTag("recent_doc_chip_${doc.id}"),
+                ) {
+                  Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    PocketStatusPill(
+                      text = fmt.shortBadge,
+                      containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                      contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                      text = if (fmt.isPdf) doc.displayName.removeSuffix(".pdf") else doc.displayName,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.widthIn(max = 150.dp),
+                    )
+                  }
                 }
               }
             }
@@ -355,6 +465,13 @@ fun HomeScreen(
                     text = { Text(strings.sortSize) },
                     onClick = {
                       sortOrder = PdfSortOrder.SIZE_DESC
+                      showSortMenu = false
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text(strings.sortType) },
+                    onClick = {
+                      sortOrder = PdfSortOrder.TYPE_ASC
                       showSortMenu = false
                     },
                   )
@@ -477,6 +594,8 @@ fun HomeScreen(
             onRename = { target -> toolController.startRenamePdf(target) },
             onExport = { target -> toolController.exportPdf(target) },
             onDelete = onDeletePdf,
+            onToggleFavorite = onToggleFavorite,
+            onConvertToPdf = onConvertToPdf,
             modifier = Modifier.animateItem(),
           )
         }
@@ -541,21 +660,9 @@ private fun HomeEditPdfHeroCard(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.Start,
       ) {
         SketchToolBadgeIcon(tool = PdfToolAction.EDIT_PDF, circleSize = 42.dp)
-        SketchStickerBadge(
-          containerColor = identity.heroAccentColor,
-          seed = 67,
-        ) {
-          Text(
-            text = "Studio",
-            color = identity.onHeroAccentColor,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-          )
-        }
       }
 
       Text(
@@ -595,7 +702,6 @@ private fun HomeEditPdfHeroCard(
 @Composable
 private fun HomeBookMakerHeroCard(
   title: String,
-  badgeText: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -612,21 +718,9 @@ private fun HomeBookMakerHeroCard(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.Start,
       ) {
         BookMakerHeroArtBadge(animate = true, modifier = Modifier.size(42.dp))
-        SketchStickerBadge(
-          containerColor = MaterialTheme.colorScheme.secondary,
-          seed = 73,
-        ) {
-          Text(
-            text = badgeText,
-            color = MaterialTheme.colorScheme.onSecondary,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-          )
-        }
       }
 
       Text(

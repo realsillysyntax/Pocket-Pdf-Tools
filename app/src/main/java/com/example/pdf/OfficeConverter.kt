@@ -40,6 +40,20 @@ object OfficeConverter {
     val isPageBreakBefore: Boolean = false,
   )
 
+  fun convertUniversalFileToPdf(
+    context: Context,
+    inputFile: File,
+    format: com.example.document.DocumentFormat,
+    outputPdf: File,
+  ) {
+    com.example.document.UniversalDocumentFacade.convertFileToPdf(
+      context = context,
+      inputFile = inputFile,
+      format = format,
+      outputPdf = outputPdf,
+    )
+  }
+
   fun convertDocxToPdf(context: Context, uri: Uri, outputPdf: File) {
     PdfBoxInitializer.ensureInitialized(context)
     val rawBytes =
@@ -53,7 +67,22 @@ object OfficeConverter {
         rawBytes[2] == 0x11.toByte() &&
         rawBytes[3] == 0xE0.toByte()
     ) {
-      error("Legacy binary .doc files are not supported. Please save as .docx and try again.")
+      val tmpDoc = File.createTempFile("legacy_", ".doc", context.cacheDir)
+      try {
+        tmpDoc.writeBytes(rawBytes)
+        val parsed =
+          runCatching { com.example.document.Ole2BinaryReader.parseLegacyDoc(tmpDoc) }
+            .getOrElse { err ->
+              throw IllegalArgumentException(
+                "Legacy binary .doc files must be valid OLE2 archives or re-saved as .docx (${err.message}).",
+                err,
+              )
+            }
+        com.example.document.WordOdfDocumentEngine.convertToPdf(context, parsed, outputPdf)
+        return
+      } finally {
+        tmpDoc.delete()
+      }
     }
 
     var documentXmlBytes: ByteArray? = null

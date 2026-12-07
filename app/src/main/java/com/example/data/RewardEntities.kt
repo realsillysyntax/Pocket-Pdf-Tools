@@ -48,4 +48,9 @@ data class ManagedPdfEntity(
   val fileSizeBytes: Long,
   val createdAtMs: Long = System.currentTimeMillis(),
   val modifiedAtMs: Long = System.currentTimeMillis(),
+  val mimeType: String = "application/pdf",
+  val documentFormat: String = "PDF",
+  val sourceUriString: String? = null,
+  val isFavorite: Boolean = false,
+  val lastOpenedAtMs: Long = 0L,
 )

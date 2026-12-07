@@ -19,12 +19,22 @@ import android.text.TextPaint
 import android.util.Log
 import com.example.data.ManagedPdfEntity
 import com.example.perf.PdfBoxInitializer
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -32,11 +42,13 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.image.LosslessFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+import com.tom_roush.pdfbox.rendering.PDFRenderer
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import com.tom_roush.pdfbox.util.Matrix
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
@@ -46,48 +58,76 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.json.JSONObject
+
+private val TRANSIENT_AI_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_AI_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_AI_PHRASES = listOf("unavailable", "overloaded", "high demand", "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded")
 
 class PdfEditorEngine(private val context: Context) {
 
-  private val fontMatchModel by lazy {
-    val schema =
-      Schema.obj(
-        properties =
-          mapOf(
-            "font_family" to
-              Schema.enumeration(
-                values = EditorFontFamily.entries.map { it.name },
-                description = "Closest matching font family",
-              ),
-            "font_size_sp" to Schema.double(description = "Estimated readable font size in sp between 9 and 42"),
-            "color_hex" to Schema.string(description = "Ink hex color like #111827 matching surrounding text"),
-            "is_bold" to Schema.boolean(description = "Whether nearby text uses bold weight"),
-            "is_italic" to Schema.boolean(description = "Whether nearby text is italicized"),
-            "alignment" to
-              Schema.enumeration(
-                values = EditorTextAlignment.entries.map { it.name },
-                description = "Paragraph alignment of target area",
-              ),
-            "letter_spacing_em" to Schema.double(description = "Suggested letter spacing between -0.04 and 0.15"),
-            "background_color_hex" to Schema.string(description = "Background color hex like #FFFFFF behind text"),
-            "confidence_note" to Schema.string(description = "Concise 1-sentence reason for this font & style match"),
-          )
-      )
+  private val draftJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+  }
+
+  private val fontMatchSchema by lazy {
+    Schema.obj(
+      properties =
+        mapOf(
+          "font_family" to
+            Schema.enumeration(
+              values = EditorFontFamily.entries.map { it.name },
+              description = "Closest matching font family",
+            ),
+          "detected_font_name" to Schema.string(description = "Identified or closest named typeface (e.g. Helvetica, Times New Roman, Calibri, Georgia)"),
+          "font_size_sp" to Schema.double(description = "Estimated readable font size in sp between 7 and 72"),
+          "color_hex" to Schema.string(description = "Ink hex color like #111827 matching surrounding text"),
+          "is_bold" to Schema.boolean(description = "Whether nearby text uses bold weight"),
+          "is_italic" to Schema.boolean(description = "Whether nearby text is italicized"),
+          "alignment" to
+            Schema.enumeration(
+              values = EditorTextAlignment.entries.map { it.name },
+              description = "Paragraph alignment of target area",
+            ),
+          "letter_spacing_em" to Schema.double(description = "Suggested letter spacing between -0.04 and 0.15"),
+          "line_spacing_multiplier" to Schema.double(description = "Line spacing multiplier between 1.0 and 2.0"),
+          "background_color_hex" to Schema.string(description = "Background color hex like #FFFFFF behind text"),
+          "confidence_note" to Schema.string(description = "Concise 1-sentence reason for this font & style match"),
+        )
+    )
+  }
+
+  private fun createFontMatchModel(modelName: String, level: ThinkingLevel): GenerativeModel =
     Firebase.ai(backend = GenerativeBackend.googleAI())
       .generativeModel(
-        modelName = "gemini-3.8-flash",
+        modelName = modelName,
         generationConfig =
           generationConfig {
             temperature = 0.1f
+            maxOutputTokens = 4096
             responseMimeType = "application/json"
-            responseSchema = schema
+            responseSchema = fontMatchSchema
+            thinkingConfig = thinkingConfig { thinkingLevel = level }
           },
       )
+
+  private val primaryFontMatchModel: GenerativeModel by lazy {
+    createFontMatchModel("gemini-4-hydrogen", ThinkingLevel.LOW)
+  }
+
+  private val fallbackFontMatchModel: GenerativeModel by lazy {
+    createFontMatchModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
   }
 
   suspend fun openEditableSessionFromUri(
@@ -292,6 +332,45 @@ class PdfEditorEngine(private val context: Context) {
       }
     }
 
+  suspend fun cropImageAsset(
+    sessionDir: File,
+    sourceImagePath: String,
+    leftFrac: Float,
+    topFrac: Float,
+    rightFrac: Float,
+    bottomFrac: Float,
+  ): Pair<File, Float>? =
+    withContext(Dispatchers.IO) {
+      val srcFile = File(sourceImagePath)
+      if (!srcFile.exists()) return@withContext null
+      val decoded = BitmapFactory.decodeFile(srcFile.absolutePath) ?: return@withContext null
+      try {
+        val l = min(leftFrac, rightFrac).coerceIn(0f, 0.92f)
+        val r = max(leftFrac, rightFrac).coerceIn(l + 0.08f, 1f)
+        val t = min(topFrac, bottomFrac).coerceIn(0f, 0.92f)
+        val b = max(topFrac, bottomFrac).coerceIn(t + 0.08f, 1f)
+        val x = (l * decoded.width).toInt().coerceIn(0, (decoded.width - 2).coerceAtLeast(0))
+        val y = (t * decoded.height).toInt().coerceIn(0, (decoded.height - 2).coerceAtLeast(0))
+        val w = ((r - l) * decoded.width).toInt().coerceIn(2, (decoded.width - x).coerceAtLeast(2))
+        val h = ((b - t) * decoded.height).toInt().coerceIn(2, (decoded.height - y).coerceAtLeast(2))
+        val cropped = Bitmap.createBitmap(decoded, x, y, w, h)
+        try {
+          val assetsDir = File(sessionDir, "assets").apply { mkdirs() }
+          val outFile =
+            File(assetsDir, "crop_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.png")
+          FileOutputStream(outFile).use { fos ->
+            cropped.compress(Bitmap.CompressFormat.PNG, 95, fos)
+          }
+          val aspect = cropped.width.toFloat() / cropped.height.coerceAtLeast(1)
+          outFile to aspect.coerceIn(0.2f, 5f)
+        } finally {
+          if (cropped !== decoded) cropped.recycle()
+        }
+      } finally {
+        decoded.recycle()
+      }
+    }
+
   suspend fun saveSignatureAsset(sessionDir: File, bitmap: Bitmap): File =
     withContext(Dispatchers.IO) {
       val assetsDir = File(sessionDir, "assets").apply { mkdirs() }
@@ -366,7 +445,25 @@ class PdfEditorEngine(private val context: Context) {
               }
             }
           }
-        }.getOrNull() ?: return@withContext null
+        }.getOrNull()
+          ?: runCatching {
+            PdfBoxInitializer.ensureInitialized(context)
+            PDDocument.load(workingPdf).use { doc ->
+              if (origIdx !in 0 until doc.numberOfPages) return@use null
+              val page = doc.getPage(origIdx)
+              val box = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
+              val scale = (targetWidthPx.toFloat() / box.width.coerceAtLeast(1f)).coerceIn(0.4f, 3.0f)
+              val bmp = PDFRenderer(doc).renderImage(origIdx, scale)
+              val targetW = bmp.width.coerceIn(240, 2200)
+              val targetH = bmp.height.coerceIn(240, 3000)
+              if (targetW != bmp.width || targetH != bmp.height) {
+                Bitmap.createScaledBitmap(bmp, targetW, targetH, true).also { bmp.recycle() }
+              } else {
+                bmp
+              }
+            }
+          }.getOrNull()
+          ?: return@withContext null
 
       val rot = ((pageSpec.rotationDeltaDegrees % 360) + 360) % 360
       if (rot == 0) return@withContext rendered
@@ -375,29 +472,53 @@ class PdfEditorEngine(private val context: Context) {
       rotated
     }
 
-  /**
-   * Genuine PDF text extraction via PDFBox PDFTextStripper & TextPosition bounding coordinates.
-   */
-  suspend fun extractTextSpans(
+  suspend fun inspectPageText(
     workingPdf: File,
     originalPageIndex: Int?,
     rotationDeltaDegrees: Int = 0,
-  ): List<PdfTextSpanElement> =
+  ): PdfContentTextEditor.PageInspectionResult =
     withContext(Dispatchers.IO) {
-      if (originalPageIndex == null || !workingPdf.exists()) return@withContext emptyList()
+      val emptyAnalysis =
+        PdfPageTextAnalysis(
+          classification = PageTextClassification.BLANK_OR_EMPTY,
+          totalSpanCount = 0,
+          directlyEditableCount = 0,
+          imageCount = 0,
+          formXObjectCount = 0,
+          hasEncodingWarnings = false,
+          statusMessage = "Blank or newly inserted page.",
+        )
+      if (originalPageIndex == null || !workingPdf.exists()) {
+        return@withContext PdfContentTextEditor.PageInspectionResult(emptyList(), emptyAnalysis)
+      }
       coroutineContext.ensureActive()
       PdfBoxInitializer.ensureInitialized(context)
       runCatching {
         PDDocument.load(workingPdf).use { doc ->
-          if (originalPageIndex !in 0 until doc.numberOfPages) return@use emptyList()
+          if (originalPageIndex !in 0 until doc.numberOfPages) {
+            return@use PdfContentTextEditor.PageInspectionResult(emptyList(), emptyAnalysis)
+          }
           val page = doc.getPage(originalPageIndex)
+          val inspected =
+            PdfContentTextEditor.inspectPage(
+              context = context,
+              doc = doc,
+              page = page,
+              pageIndex = originalPageIndex,
+              rotationDeltaDegrees = rotationDeltaDegrees,
+            )
+          if (inspected.spans.isNotEmpty()) {
+            return@use inspected
+          }
+
+          // If top-level stream had nested Form XObjects (or empty direct spans), check PDFTextStripper
           val crop = page.cropBox ?: page.mediaBox ?: PDRectangle.A4
           val pageRot = ((page.rotation % 360) + 360) % 360
           val visualW = if (pageRot == 90 || pageRot == 270) crop.height else crop.width
           val visualH = if (pageRot == 90 || pageRot == 270) crop.width else crop.height
-          if (visualW <= 1f || visualH <= 1f) return@use emptyList()
+          if (visualW <= 1f || visualH <= 1f) return@use inspected
 
-          val collected = mutableListOf<PdfTextSpanElement>()
+          val fallbackSpans = mutableListOf<PdfTextSpanElement>()
           val stripper =
             object : PDFTextStripper() {
               override fun writeString(
@@ -426,12 +547,11 @@ class PdfEditorEngine(private val context: Context) {
                 val t0 = (minY / visualH).coerceIn(0f, 0.99f)
                 val r0 = (maxX / visualW).coerceIn((l0 + 0.01f).coerceAtMost(1f), 1f)
                 val b0 = (maxY / visualH).coerceIn((t0 + 0.01f).coerceAtMost(1f), 1f)
-
                 val (rl, rt, rr, rb) = rotateNormalizedRect(l0, t0, r0, b0, rotationDeltaDegrees)
                 val samplePos = textPositions.first()
-                collected.add(
+                fallbackSpans.add(
                   PdfTextSpanElement(
-                    id = "span_${originalPageIndex}_${collected.size}",
+                    id = "xobj_${originalPageIndex}_${fallbackSpans.size}",
                     pageIndex = originalPageIndex,
                     text = clean,
                     normLeft = rl,
@@ -440,6 +560,8 @@ class PdfEditorEngine(private val context: Context) {
                     normBottom = rb,
                     fontName = samplePos.font?.name.orEmpty(),
                     fontSizePt = samplePos.fontSizeInPt.coerceIn(6f, 72f),
+                    isDirectlyEditable = false,
+                    warningReason = "Nested Form XObject text — edits use seamless overlay fallback.",
                   )
                 )
               }
@@ -450,12 +572,144 @@ class PdfEditorEngine(private val context: Context) {
             }
 
           stripper.getText(doc)
-          collected.take(260)
+          if (fallbackSpans.isNotEmpty()) {
+            PdfContentTextEditor.PageInspectionResult(
+              spans = fallbackSpans.take(260),
+              analysis =
+                inspected.analysis.copy(
+                  classification = PageTextClassification.COMPLEX_LAYOUT,
+                  totalSpanCount = fallbackSpans.size,
+                  directlyEditableCount = 0,
+                  hasEncodingWarnings = true,
+                  pageWidthPt = visualW,
+                  pageHeightPt = visualH,
+                  statusMessage =
+                    "Text sits inside embedded Form XObjects (${fallbackSpans.size} spans). Edits use matched overlay fallback to preserve page structure.",
+                ),
+              words = inspected.words,
+              isOcrRecognized = false,
+            )
+          } else {
+            inspected
+          }
         }
-      }.getOrDefault(emptyList())
+      }.getOrDefault(PdfContentTextEditor.PageInspectionResult(emptyList(), emptyAnalysis))
     }
 
-  /** Samples the page background and nearby foreground text color around a normalized rect. */
+  /**
+   * Genuine PDF text extraction via content-stream inspection + PDFTextStripper fallback.
+   */
+  suspend fun extractTextSpans(
+    workingPdf: File,
+    originalPageIndex: Int?,
+    rotationDeltaDegrees: Int = 0,
+  ): List<PdfTextSpanElement> =
+    inspectPageText(workingPdf, originalPageIndex, rotationDeltaDegrees).spans
+
+  /**
+   * On-demand offline ML Kit OCR returning word-level normalized bounding boxes for scanned/image
+   * pages that lack a usable digital text layer.
+   */
+  suspend fun recognizeScannedPageTextWords(
+    pdfFile: File,
+    pageIndex: Int,
+    rotationDeltaDegrees: Int = 0,
+  ): List<PdfWordBox> =
+    withContext(Dispatchers.IO) {
+      if (!pdfFile.exists() || pageIndex < 0) return@withContext emptyList()
+      val tempSpec =
+        EditorPageSpec(
+          originalPageIndex = pageIndex,
+          rotationDeltaDegrees = rotationDeltaDegrees,
+        )
+      val bmp = renderBasePageBitmap(pdfFile, tempSpec, targetWidthPx = 1440) ?: return@withContext emptyList()
+      try {
+        val visionText =
+          suspendCancellableCoroutine<Text> { cont ->
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer
+              .process(InputImage.fromBitmap(bmp, 0))
+              .addOnSuccessListener { result ->
+                recognizer.close()
+                if (cont.isActive) cont.resume(result)
+              }
+              .addOnFailureListener { err ->
+                recognizer.close()
+                if (cont.isActive) cont.resumeWithException(err)
+              }
+          }
+        val w = bmp.width.toFloat().coerceAtLeast(1f)
+        val h = bmp.height.toFloat().coerceAtLeast(1f)
+        val out = mutableListOf<PdfWordBox>()
+        var lineCounter = 0
+        var wordCounter = 0
+        visionText.textBlocks.forEach { block ->
+          block.lines.forEach { line ->
+            val elements = line.elements
+            if (elements.isEmpty()) {
+              line.boundingBox?.let { r ->
+                val txt = line.text.trim()
+                if (txt.isNotEmpty()) {
+                  val nl = (r.left / w).coerceIn(0f, 0.992f)
+                  val nt = (r.top / h).coerceIn(0f, 0.992f)
+                  val nr = (r.right / w).coerceIn((nl + 0.004f).coerceAtMost(1f), 1f)
+                  val nb = (r.bottom / h).coerceIn((nt + 0.004f).coerceAtMost(1f), 1f)
+                  out.add(
+                    PdfWordBox(
+                      id = "ocr_${pageIndex}_${wordCounter}",
+                      pageIndex = pageIndex,
+                      lineIndex = lineCounter,
+                      wordIndexInPage = wordCounter,
+                      text = txt,
+                      normLeft = nl,
+                      normTop = nt,
+                      normRight = nr,
+                      normBottom = nb,
+                      isFromOcr = true,
+                    )
+                  )
+                  wordCounter++
+                }
+              }
+            } else {
+              elements.forEach { el ->
+                val r = el.boundingBox ?: return@forEach
+                val txt = el.text.trim()
+                if (txt.isNotEmpty()) {
+                  val nl = (r.left / w).coerceIn(0f, 0.992f)
+                  val nt = (r.top / h).coerceIn(0f, 0.992f)
+                  val nr = (r.right / w).coerceIn((nl + 0.004f).coerceAtMost(1f), 1f)
+                  val nb = (r.bottom / h).coerceIn((nt + 0.004f).coerceAtMost(1f), 1f)
+                  out.add(
+                    PdfWordBox(
+                      id = "ocr_${pageIndex}_${wordCounter}",
+                      pageIndex = pageIndex,
+                      lineIndex = lineCounter,
+                      wordIndexInPage = wordCounter,
+                      text = txt,
+                      normLeft = nl,
+                      normTop = nt,
+                      normRight = nr,
+                      normBottom = nb,
+                      isFromOcr = true,
+                    )
+                  )
+                  wordCounter++
+                }
+              }
+            }
+            lineCounter++
+          }
+        }
+        out
+      } catch (_: Throwable) {
+        emptyList()
+      } finally {
+        if (!bmp.isRecycled) bmp.recycle()
+      }
+    }
+
+  /** Samples the page background and nearby foreground text color accurately around a normalized rect. */
   fun sampleRegionColors(
     pageBitmap: Bitmap,
     normLeft: Float,
@@ -472,54 +726,71 @@ class PdfEditorEngine(private val context: Context) {
     val right = (normRight * w).toInt().coerceIn(left + 1, w - 1)
     val bottom = (normBottom * h).toInt().coerceIn(top + 1, h - 1)
 
-    // Sample a thin 4px ring outside the box for background color
-    val padX = max(4, (w * 0.012f).toInt())
-    val padY = max(4, (h * 0.010f).toInt())
+    // Sample interior background (brightest clean paper pixels inside the text cell, ignoring table border rules)
     val bgSamples = mutableListOf<Int>()
+    val padX = max(2, (w * 0.005f).toInt())
     val ringLeft = (left - padX).coerceAtLeast(0)
     val ringRight = (right + padX).coerceAtMost(w - 1)
-    val ringTop = (top - padY).coerceAtLeast(0)
-    val ringBottom = (bottom + padY).coerceAtMost(h - 1)
-
-    for (x in ringLeft..ringRight step max(1, (ringRight - ringLeft) / 14)) {
-      bgSamples.add(pageBitmap.getPixel(x, ringTop))
-      bgSamples.add(pageBitmap.getPixel(x, ringBottom))
+    val midY = ((top + bottom) / 2).coerceIn(0, h - 1)
+    for (x in ringLeft..ringRight step max(1, (ringRight - ringLeft) / 24)) {
+      bgSamples.add(pageBitmap.getPixel(x, top))
+      bgSamples.add(pageBitmap.getPixel(x, midY))
+      bgSamples.add(pageBitmap.getPixel(x, bottom))
     }
-    val bgColor =
+    val rawBg =
       if (bgSamples.isNotEmpty()) {
-        // Pick pixel closest to brightest quartile so stray edge strokes don't tint background
-        bgSamples.sortedBy { lum(it) }[(bgSamples.size * 0.75f).toInt().coerceIn(0, bgSamples.lastIndex)]
+        val sortedBg = bgSamples.sortedBy { lum(it) }
+        sortedBg[(sortedBg.size * 0.90f).toInt().coerceIn(0, sortedBg.lastIndex)]
       } else {
         Color.WHITE
       }
+    val bgLum = lum(rawBg)
+    val bgSpread =
+      maxOf(Color.red(rawBg), Color.green(rawBg), Color.blue(rawBg)) -
+        minOf(Color.red(rawBg), Color.green(rawBg), Color.blue(rawBg))
+    val bgColor = if (bgLum >= 0.91f && bgSpread <= 18) Color.WHITE else rawBg
 
-    // Sample interior for ink color contrasting most against bgColor
-    val bgLum = lum(bgColor)
-    var bestInk = if (bgLum > 0.5f) Color.parseColor("#111827") else Color.WHITE
-    var maxContrast = 0.14f
-    val stepX = max(1, (right - left) / 12)
-    val stepY = max(1, (bottom - top) / 8)
-    var y = top
-    while (y <= bottom) {
+    // Dense interior scan (avoiding top/bottom 14% table borders) to capture solid glyph stroke cores
+    val boxH = (bottom - top).coerceAtLeast(1)
+    val scanTop = (top + (boxH * 0.14f).toInt()).coerceIn(top, bottom)
+    val scanBottom = (bottom - (boxH * 0.12f).toInt()).coerceIn(scanTop, bottom)
+    val stepX = max(1, (right - left) / 36)
+    val stepY = max(1, (scanBottom - scanTop) / 18)
+    val scoredPixels = mutableListOf<Pair<Float, Int>>()
+    var y = scanTop
+    while (y <= scanBottom) {
       var x = left
       while (x <= right) {
         val px = pageBitmap.getPixel(x, y)
         val diff = abs(lum(px) - bgLum)
-        if (diff > maxContrast) {
-          maxContrast = diff
-          bestInk = px
+        if (diff > 0.16f) {
+          scoredPixels.add(diff to px)
         }
         x += stepX
       }
       y += stepY
     }
 
+    val bestInk =
+      if (scoredPixels.isNotEmpty()) {
+        scoredPixels.sortByDescending { it.first }
+        // Take the core top-contrast pixel (5th percentile from peak contrast) to avoid anti-aliased gray edges
+        val sampleIdx = (scoredPixels.size * 0.05f).toInt().coerceIn(0, scoredPixels.lastIndex)
+        val corePx = scoredPixels[sampleIdx].second
+        val coreMax = maxOf(Color.red(corePx), Color.green(corePx), Color.blue(corePx))
+        val coreMin = minOf(Color.red(corePx), Color.green(corePx), Color.blue(corePx))
+        // If core stroke is neutral dark charcoal (< 55 brightness), match crisp dark ink
+        if (coreMax < 55 && (coreMax - coreMin) < 16) Color.BLACK else corePx
+      } else {
+        if (bgLum > 0.5f) Color.BLACK else Color.WHITE
+      }
+
     return bgColor to bestInk
   }
 
   /**
-   * AI Font Matching using existing Firebase AI Logic (gemini-3.8-flash) when online,
-   * combined with local pixel/font-metadata heuristics as fallback or offline aid.
+   * AI Font Matching using Firebase AI Logic (gemini-4-hydrogen + gemini-3.5-flash-lite failover)
+   * when online, combined with local font-metadata & FontLibraryManager resolution offline.
    */
   suspend fun matchFontForRegion(
     pageBitmap: Bitmap?,
@@ -540,7 +811,7 @@ class PdfEditorEngine(private val context: Context) {
       try {
         val metadataHint =
           if (extractedSpan != null) {
-            "Extracted PDF span text: \"${extractedSpan.text.take(100)}\", PDF font name: \"${extractedSpan.fontName}\", font size: ${extractedSpan.fontSizePt}pt."
+            "Extracted PDF span text: \"${extractedSpan.text.take(100)}\", PDF font descriptor: \"${extractedSpan.fontName}\", font size: ${extractedSpan.fontSizePt}pt, weight: ${extractedSpan.fontWeightNumeric}, embedded: ${extractedSpan.isEmbeddedFont}."
           } else {
             "No extracted span selected; inspect nearby printed or handwritten text inside this cropped region."
           }
@@ -548,27 +819,38 @@ class PdfEditorEngine(private val context: Context) {
           """
           Analyze the typography and colors inside this cropped PDF region for font matching.
           $metadataHint
-          Identify the closest font style from [SANS, SERIF, MONO, HANDWRITING, SKETCH, TYPEWRITER],
-          readable font size in sp (9..42), exact text ink hex color, bold/italic weight, paragraph alignment,
-          letter spacing em (-0.04..0.15), and background fill hex color behind the text.
+          Identify the named font (detected_font_name) and closest matching style from [SANS, SERIF, MONO, HANDWRITING, SKETCH, TYPEWRITER],
+          readable font size in sp (7..72), exact text ink hex color, bold/italic weight, paragraph alignment,
+          letter spacing em (-0.04..0.15), line_spacing_multiplier (1.0..2.0), and background fill hex color behind the text.
           Provide a short 1-sentence confidence_note describing what nearby text looks like.
           """.trimIndent()
 
-        val response =
-          withTimeout(35_000L) {
-            fontMatchModel.generateContent(
-              content {
-                image(crop)
-                text(prompt)
-              }
-            )
+        val raw =
+          try {
+            streamFontMatchJson(primaryFontMatchModel, crop, prompt, 25_000L)
+          } catch (e: TimeoutCancellationException) {
+            coroutineContext.ensureActive()
+            streamFontMatchJson(fallbackFontMatchModel, crop, prompt, 35_000L)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            coroutineContext.ensureActive()
+            streamFontMatchJson(fallbackFontMatchModel, crop, prompt, 35_000L)
           }
-        val raw = response.text.orEmpty().trim()
+
         if (raw.isBlank()) return@withContext fallback
         val json = JSONObject(raw)
+        val aiNamedFont = json.optString("detected_font_name", extractedSpan?.fontName.orEmpty()).trim()
+        val fontResolution =
+          FontLibraryManager.resolvePdfFontMatch(
+            context = context,
+            rawPdfFontName = aiNamedFont.ifBlank { extractedSpan?.fontName.orEmpty() },
+            isEmbeddedInPdf = extractedSpan?.isEmbeddedFont == true,
+          )
         val parsedFamily =
-          runCatching { EditorFontFamily.valueOf(json.optString("font_family", fallback.fontFamily.name)) }
-            .getOrDefault(fallback.fontFamily)
+          runCatching { EditorFontFamily.valueOf(json.optString("font_family", fontResolution.family.name)) }
+            .getOrDefault(fontResolution.family)
         val parsedAlign =
           runCatching { EditorTextAlignment.valueOf(json.optString("alignment", fallback.alignment.name)) }
             .getOrDefault(fallback.alignment)
@@ -576,29 +858,64 @@ class PdfEditorEngine(private val context: Context) {
         val bgColor = parseHexSafe(json.optString("background_color_hex"), fallback.backgroundColorArgb)
 
         AiFontMatchSuggestion(
-          fontFamily = parsedFamily,
-          fontSizeSp = json.optDouble("font_size_sp", fallback.fontSizeSp.toDouble()).toFloat().coerceIn(9f, 44f),
+          fontFamily = if (fontResolution.importedFontId != null) fontResolution.family else parsedFamily,
+          fontSizeSp = json.optDouble("font_size_sp", fallback.fontSizeSp.toDouble()).toFloat().coerceIn(7f, 72f),
           colorArgb = inkColor,
           isBold = json.optBoolean("is_bold", fallback.isBold),
           isItalic = json.optBoolean("is_italic", fallback.isItalic),
           alignment = parsedAlign,
           letterSpacingEm = json.optDouble("letter_spacing_em", 0.0).toFloat().coerceIn(-0.04f, 0.16f),
           backgroundColorArgb = bgColor,
-          confidenceNote = json.optString("confidence_note", "Matched font style and colors from page context."),
+          confidenceNote = json.optString("confidence_note", fontResolution.explanation),
           usedCloudAi = true,
+          matchQuality = fontResolution.matchQuality,
+          detectedFontName = aiNamedFont.ifBlank { fontResolution.cleanRawName },
+          lineSpacingMultiplier =
+            json.optDouble("line_spacing_multiplier", fallback.lineSpacingMultiplier.toDouble()).toFloat().coerceIn(0.95f, 2.2f),
+          importedFontId = fontResolution.importedFontId,
         )
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
         Log.e("PdfEditorEngine", "AI Font Match fallback triggered", e)
         fallback.copy(
-          confidenceNote = "Cloud AI unavailable (${e.localizedMessage ?: "timeout"}); applied local font & color match.",
+          confidenceNote = "${fallback.confidenceNote} (Online AI skipped: ${e.localizedMessage ?: "offline"})",
           usedCloudAi = false,
         )
       } finally {
         if (!crop.isRecycled) crop.recycle()
       }
     }
+
+  private suspend fun streamFontMatchJson(
+    model: GenerativeModel,
+    crop: Bitmap,
+    prompt: String,
+    timeoutMs: Long,
+  ): String =
+    withTimeout(timeoutMs) {
+      val sb = StringBuilder()
+      model.generateContentStream(
+        content {
+          image(crop)
+          text(prompt)
+        }
+      ).collect { chunk ->
+        chunk.text?.let { sb.append(it) }
+      }
+      sb.toString().trim()
+    }
+
+  private fun isTransientAiFailure(e: Throwable): Boolean {
+    if (e is RequestTimeoutException || e is QuotaExceededException) return true
+    val msg = e.message.orEmpty().lowercase()
+    if (NON_TRANSIENT_AI_HTTP_REGEX.containsMatchIn(msg)) return false
+    if (e is ServerException) {
+      return TRANSIENT_AI_HTTP_REGEX.containsMatchIn(msg) ||
+        TRANSIENT_AI_PHRASES.any { it in msg }
+    }
+    return false
+  }
 
   fun heuristicFontMatch(
     pageBitmap: Bitmap?,
@@ -608,37 +925,60 @@ class PdfEditorEngine(private val context: Context) {
     normBottom: Float,
     extractedSpan: PdfTextSpanElement?,
   ): AiFontMatchSuggestion {
-    val (bgColor, inkColor) =
+    val (bgColor, sampledInkColor) =
       if (pageBitmap != null) sampleRegionColors(pageBitmap, normLeft, normTop, normRight, normBottom)
-      else Color.WHITE to Color.parseColor("#111827")
-    val fontName = extractedSpan?.fontName?.lowercase().orEmpty()
-    val family =
-      when {
-        "courier" in fontName || "mono" in fontName || "consola" in fontName -> EditorFontFamily.MONO
-        "times" in fontName || "serif" in fontName || "georgia" in fontName || "garamond" in fontName -> EditorFontFamily.SERIF
-        "script" in fontName || "hand" in fontName || "kalam" in fontName -> EditorFontFamily.HANDWRITING
-        else -> EditorFontFamily.SANS
-      }
-    val bold = "bold" in fontName || "black" in fontName || "heavy" in fontName || "semibold" in fontName
-    val italic = "italic" in fontName || "oblique" in fontName
-    val sizeSp = (extractedSpan?.fontSizePt ?: 14f).coerceIn(9f, 40f)
-    val note =
-      if (extractedSpan != null && fontName.isNotBlank()) {
-        "Matched from PDF font \"${extractedSpan.fontName.substringAfter('+')}\" (${sizeSp.toInt()}pt) and local contrast."
+      else Color.WHITE to Color.BLACK
+    val inkColor =
+      if (extractedSpan != null && extractedSpan.streamStartOpIndex >= 0) {
+        extractedSpan.colorArgb
       } else {
-        "Matched text & background colors locally from page pixels."
+        sampledInkColor
+      }
+    val rawFontName = extractedSpan?.fontName.orEmpty()
+    val resolution =
+      FontLibraryManager.resolvePdfFontMatch(
+        context = context,
+        rawPdfFontName = rawFontName,
+        isEmbeddedInPdf = extractedSpan?.isEmbeddedFont == true,
+      )
+    val fontName = rawFontName.lowercase()
+    val bold =
+      (extractedSpan?.isBold == true) ||
+        (extractedSpan?.fontWeightNumeric ?: 400) >= 600 ||
+        "bold" in fontName ||
+        "black" in fontName ||
+        "heavy" in fontName ||
+        "semibold" in fontName ||
+        "demi" in fontName ||
+        Regex("[-_,]bd\\b").containsMatchIn(fontName)
+    val italic =
+      (extractedSpan?.isItalic == true) ||
+        "italic" in fontName ||
+        "oblique" in fontName
+    val sizeSp = (extractedSpan?.fontSizePt ?: 12f).coerceIn(6f, 72f)
+    val alignment = extractedSpan?.inferredAlignment ?: EditorTextAlignment.LEFT
+    val lineSpacing = (extractedSpan?.inferredLineSpacing ?: 1.2f).coerceIn(0.95f, 2.2f)
+    val note =
+      if (extractedSpan != null && rawFontName.isNotBlank()) {
+        resolution.explanation
+      } else {
+        "Matched surrounding background & ink colors locally from document pixels."
       }
     return AiFontMatchSuggestion(
-      fontFamily = family,
+      fontFamily = resolution.family,
       fontSizeSp = sizeSp,
       colorArgb = inkColor,
       isBold = bold,
       isItalic = italic,
-      alignment = EditorTextAlignment.LEFT,
+      alignment = alignment,
       letterSpacingEm = 0f,
       backgroundColorArgb = bgColor,
       confidenceNote = note,
       usedCloudAi = false,
+      matchQuality = resolution.matchQuality,
+      detectedFontName = resolution.cleanRawName,
+      lineSpacingMultiplier = lineSpacing,
+      importedFontId = resolution.importedFontId,
     )
   }
 
@@ -660,6 +1000,7 @@ class PdfEditorEngine(private val context: Context) {
       val stagedOut = File.createTempFile("edit_build_", ".pdf", session.sessionDir)
 
       try {
+        val vectorFontCache = mutableMapOf<String, com.tom_roush.pdfbox.pdmodel.font.PDFont>()
         PDDocument.load(session.workingPdf).use { srcDoc ->
           PDDocument().use { outDoc ->
             pages.forEachIndexed { outIdx, pageSpec ->
@@ -669,6 +1010,7 @@ class PdfEditorEngine(private val context: Context) {
 
               val outPage: PDPage
               val uprightVisualRotation: Int
+              var fallbackTextEdits: List<PdfTextEditOp> = emptyList()
 
               when {
                 pageSpec.originalPageIndex != null -> {
@@ -706,6 +1048,15 @@ class PdfEditorEngine(private val context: Context) {
                     }
                   } else {
                     val imported = outDoc.importPage(srcDoc.getPage(origIdx))
+                    if (pageSpec.textEdits.isNotEmpty()) {
+                      fallbackTextEdits =
+                        PdfContentTextEditor.applyTextEditsToPage(
+                          context = context,
+                          doc = outDoc,
+                          page = imported,
+                          edits = pageSpec.textEdits,
+                        )
+                    }
                     val normalizedRot = ((imported.rotation + pageSpec.rotationDeltaDegrees) % 360 + 360) % 360
                     imported.rotation = normalizedRot
                     outPage = imported
@@ -724,7 +1075,14 @@ class PdfEditorEngine(private val context: Context) {
                   if (imgFile != null && imgFile.exists()) {
                     val raw = decodeDownsampledBitmap(imgFile, 1800)
                     if (raw != null) {
-                      val rotBmp = rotateBitmap(raw, pageSpec.rotationDeltaDegrees)
+                      val rotBmp =
+                        ImageToPdfProcessor.applyEditsToBitmap(
+                          source = raw,
+                          filter = ImageFilterPreset.ORIGINAL,
+                          adjustments = ImageAdjustments(),
+                          rotationDegrees = pageSpec.rotationDeltaDegrees,
+                          flattenTransparentOnWhite = true,
+                        )
                       try {
                         val pdImg = JPEGFactory.createFromImage(outDoc, rotBmp, 0.90f)
                         val margin = 24f
@@ -756,9 +1114,18 @@ class PdfEditorEngine(private val context: Context) {
                 }
               }
 
-              // Draw remaining non-redaction layers onto outPage in upright screen coordinates
+              // Draw remaining non-redaction layers + any fallback text edits + underlines on stream-rewritten edits
               val nonRedactions = pageSpec.layers.filterNot { it is PdfEditLayer.RedactionLayer }
-              if (nonRedactions.isNotEmpty()) {
+              val fallbackIds = fallbackTextEdits.map { it.id }.toHashSet()
+              val underlinedStreamEdits =
+                pageSpec.textEdits.filter {
+                  !it.useOverlayFallback &&
+                    it.id !in fallbackIds &&
+                    it.action == PdfTextEditAction.REPLACE &&
+                    it.isUnderline &&
+                    it.newText.isNotBlank()
+                }
+              if (nonRedactions.isNotEmpty() || fallbackTextEdits.isNotEmpty() || underlinedStreamEdits.isNotEmpty()) {
                 val box = outPage.cropBox ?: outPage.mediaBox ?: PDRectangle.A4
                 val isRotated = uprightVisualRotation == 90 || uprightVisualRotation == 270
                 val visualW = if (isRotated) box.height else box.width
@@ -773,8 +1140,27 @@ class PdfEditorEngine(private val context: Context) {
                 ).use { stream ->
                   stream.saveGraphicsState()
                   stream.transform(buildUprightMatrix(box, uprightVisualRotation))
+                  underlinedStreamEdits.forEach { uEdit ->
+                    val uLeft = min(uEdit.normLeft, uEdit.normRight).coerceIn(0f, 1f) * visualW
+                    val approxW =
+                      max(
+                        (max(uEdit.normLeft, uEdit.normRight) - min(uEdit.normLeft, uEdit.normRight)) * visualW,
+                        uEdit.newText.length * uEdit.fontSizeSp * 0.46f,
+                      ).coerceAtMost(visualW - uLeft)
+                    val uY = (1f - uEdit.normBottom.coerceIn(0f, 1f)) * visualH + (uEdit.fontSizeSp * 0.14f)
+                    stream.saveGraphicsState()
+                    setStrokingArgb(stream, uEdit.colorArgb)
+                    stream.setLineWidth((uEdit.fontSizeSp * 0.065f).coerceIn(0.6f, 3f))
+                    stream.moveTo(uLeft, uY)
+                    stream.lineTo(uLeft + approxW, uY)
+                    stream.stroke()
+                    stream.restoreGraphicsState()
+                  }
+                  fallbackTextEdits.forEach { fallbackEdit ->
+                    drawFallbackTextEdit(outDoc, stream, fallbackEdit, visualW, visualH, vectorFontCache)
+                  }
                   nonRedactions.forEach { layer ->
-                    drawLayerToStream(outDoc, stream, layer, visualW, visualH)
+                    drawLayerToStream(outDoc, stream, layer, visualW, visualH, vectorFontCache)
                   }
                   stream.restoreGraphicsState()
                 }
@@ -800,12 +1186,58 @@ class PdfEditorEngine(private val context: Context) {
       } ?: throw IllegalStateException("Could not write to selected destination.")
     }
 
+  private fun drawFallbackTextEdit(
+    doc: PDDocument,
+    stream: PDPageContentStream,
+    edit: PdfTextEditOp,
+    visualW: Float,
+    visualH: Float,
+    vectorFontCache: MutableMap<String, com.tom_roush.pdfbox.pdmodel.font.PDFont>,
+  ) {
+    val l = min(edit.normLeft, edit.normRight).coerceIn(0f, 1f) * visualW
+    val r = max(edit.normLeft, edit.normRight).coerceIn(0f, 1f) * visualW
+    val topY = (1f - min(edit.normTop, edit.normBottom).coerceIn(0f, 1f)) * visualH
+    val botY = (1f - max(edit.normTop, edit.normBottom).coerceIn(0f, 1f)) * visualH
+    val coverW = (r - l).coerceAtLeast(8f)
+    val coverH = (topY - botY).coerceAtLeast(6f)
+    stream.saveGraphicsState()
+    setNonStrokingArgb(stream, edit.fallbackCoverColorArgb)
+    stream.addRect(l - 1f, botY - 1f, coverW + 2f, coverH + 2f)
+    stream.fill()
+    stream.restoreGraphicsState()
+    if (edit.action == PdfTextEditAction.REPLACE && edit.newText.isNotBlank()) {
+      val availRight = (1f - edit.normLeft).coerceAtLeast(0.14f)
+      val wFrac = max(edit.normRight - edit.normLeft, 0.25f).coerceIn(0.14f, availRight)
+      val cx = (edit.normLeft + wFrac * 0.5f).coerceIn(0.02f, 0.98f)
+      val layer =
+        PdfEditLayer.TextLayer(
+          text = edit.newText,
+          normCenterX = cx,
+          normCenterY = ((edit.normTop + edit.normBottom) * 0.5f).coerceIn(0.02f, 0.98f),
+          widthFraction = wFrac,
+          heightFractionHint = (edit.normBottom - edit.normTop).coerceIn(0.02f, 0.25f),
+          fontFamily = edit.fontFamily,
+          fontSizeSp = edit.fontSizeSp,
+          colorArgb = edit.colorArgb,
+          isBold = edit.isBold,
+          isItalic = edit.isItalic,
+          alignment = edit.alignment,
+          lineHeightMultiplier = edit.lineSpacingMultiplier,
+          isUnderline = edit.isUnderline,
+          importedFontId = edit.importedFontId,
+          isReplacementMask = false,
+        )
+      drawLayerToStream(doc, stream, layer, visualW, visualH, vectorFontCache)
+    }
+  }
+
   private fun drawLayerToStream(
     doc: PDDocument,
     stream: PDPageContentStream,
     layer: PdfEditLayer,
     visualW: Float,
     visualH: Float,
+    vectorFontCache: MutableMap<String, com.tom_roush.pdfbox.pdmodel.font.PDFont>,
   ) {
     when (layer) {
       is PdfEditLayer.MarkupLayer -> {
@@ -826,14 +1258,14 @@ class PdfEditorEngine(private val context: Context) {
           }
           TextMarkupType.UNDERLINE -> {
             setStrokingArgb(stream, layer.colorArgb)
-            stream.setLineWidth(2.2f)
+            stream.setLineWidth(layer.strokeWidthPt.coerceIn(1f, 16f))
             stream.moveTo(l, botY)
             stream.lineTo(l + w, botY)
             stream.stroke()
           }
           TextMarkupType.STRIKETHROUGH -> {
             setStrokingArgb(stream, layer.colorArgb)
-            stream.setLineWidth(2.2f)
+            stream.setLineWidth(layer.strokeWidthPt.coerceIn(1f, 16f))
             val midY = botY + h * 0.5f
             stream.moveTo(l, midY)
             stream.lineTo(l + w, midY)
@@ -930,18 +1362,39 @@ class PdfEditorEngine(private val context: Context) {
 
       is PdfEditLayer.TextLayer -> {
         val textContent = layer.text.ifBlank { return }
+        if (!layer.isReplacementMask) {
+          val wroteVectorText =
+            PdfContentTextEditor.drawVectorTextLayer(
+              context = context,
+              doc = doc,
+              stream = stream,
+              layer = layer,
+              visualW = visualW,
+              visualH = visualH,
+              fontCache = vectorFontCache,
+            )
+          if (wroteVectorText) return
+        }
         val drawW = (layer.widthFraction.coerceIn(0.12f, 0.95f) * visualW)
         val scale = 3f
         val bmpW = (drawW * scale).toInt().coerceIn(80, 2600)
-        val padPx = if (layer.isBoxed) layer.paddingDp * scale * 0.9f else 4f * scale
+        val padPx = if (layer.isBoxed) layer.paddingDp * scale * 0.9f else 2f * scale
         val availTextW = (bmpW - padPx * 2f).toInt().coerceAtLeast(24)
 
         val paint =
           TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = layer.colorArgb
-            textSize = layer.fontSizeSp * scale * (visualW / 595f).coerceIn(0.65f, 1.8f)
-            typeface = resolveAndroidTypeface(context, layer.fontFamily, layer.isBold, layer.isItalic)
+            textSize = layer.fontSizeSp * scale
+            typeface =
+              resolveAndroidTypeface(
+                context = context,
+                family = layer.fontFamily,
+                isBold = layer.isBold,
+                isItalic = layer.isItalic,
+                importedFontId = layer.importedFontId,
+              )
             letterSpacing = layer.letterSpacingEm.coerceIn(-0.08f, 0.3f)
+            isUnderlineText = layer.isUnderline
           }
         val align =
           when (layer.alignment) {
@@ -1046,16 +1499,24 @@ class PdfEditorEngine(private val context: Context) {
             autoContrast = layer.autoContrast,
             backgroundLuminance = layer.backgroundLuminance,
             opacity = layer.opacity,
-            rotationDegrees = layer.rotationDegrees,
+            rotationDegrees = 0f,
           )
         try {
           val pdImg = LosslessFactory.createFromImage(doc, styled)
           val drawW = layer.widthFraction.coerceIn(0.08f, 0.85f) * visualW
           val ratio = styled.height.toFloat() / styled.width.coerceAtLeast(1)
           val drawH = drawW * ratio
-          val x = (layer.normCenterX * visualW - drawW * 0.5f).coerceIn(0f, (visualW - drawW).coerceAtLeast(0f))
-          val y = ((1f - layer.normCenterY) * visualH - drawH * 0.5f).coerceIn(0f, (visualH - drawH).coerceAtLeast(0f))
-          stream.drawImage(pdImg, x, y, drawW, drawH)
+          val cx = layer.normCenterX.coerceIn(0.04f, 0.96f) * visualW
+          val cy = (1f - layer.normCenterY.coerceIn(0.04f, 0.96f)) * visualH
+          stream.saveGraphicsState()
+          stream.transform(Matrix.getTranslateInstance(cx, cy))
+          if (abs(layer.rotationDegrees) >= 0.2f) {
+            stream.transform(
+              Matrix.getRotateInstance(Math.toRadians(-layer.rotationDegrees.toDouble()), 0f, 0f)
+            )
+          }
+          stream.drawImage(pdImg, -drawW * 0.5f, -drawH * 0.5f, drawW, drawH)
+          stream.restoreGraphicsState()
         } finally {
           if (styled !== original && !styled.isRecycled) styled.recycle()
           if (!original.isRecycled) original.recycle()
@@ -1207,4 +1668,100 @@ class PdfEditorEngine(private val context: Context) {
   private fun createSessionDir(): File =
     File(context.cacheDir, "edit_pdf_sessions/sess_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}")
       .apply { mkdirs() }
+
+  private fun draftDirForSession(session: EditSessionSource): File {
+    val rawKey =
+      if (session.managedPdfId != null && session.managedPdfId > 0L) {
+        "managed_${session.managedPdfId}"
+      } else {
+        "uri_${session.sourceUriString ?: session.displayName}"
+      }
+    val digest =
+      MessageDigest.getInstance("SHA-256")
+        .digest(rawKey.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+        .take(24)
+    return File(context.filesDir, "edit_pdf_drafts/$digest")
+  }
+
+  private fun copyAssetIfNeeded(srcPath: String, targetDir: File): String {
+    val src = File(srcPath)
+    if (!src.exists()) return srcPath
+    if (src.parentFile?.absolutePath == targetDir.absolutePath) return src.absolutePath
+    targetDir.mkdirs()
+    val dest = File(targetDir, src.name)
+    if (!dest.exists() || dest.length() != src.length()) {
+      src.copyTo(dest, overwrite = true)
+    }
+    return dest.absolutePath
+  }
+
+  suspend fun saveWorkspaceDraft(
+    session: EditSessionSource,
+    snapshot: EditorDocumentSnapshot,
+  ) =
+    withContext(Dispatchers.IO) {
+      val draftDir = draftDirForSession(session).apply { mkdirs() }
+      val assetsDir = File(draftDir, "assets").apply { mkdirs() }
+      val persistedPages =
+        snapshot.pages.map { page ->
+          val persistedPageImg = page.insertedImagePath?.let { copyAssetIfNeeded(it, assetsDir) }
+          val persistedLayers =
+            page.layers.map { layer ->
+              when (layer) {
+                is PdfEditLayer.SignatureLayer ->
+                  layer.copy(cachedSignaturePath = copyAssetIfNeeded(layer.cachedSignaturePath, assetsDir))
+                is PdfEditLayer.ImageLayer ->
+                  layer.copy(cachedImagePath = copyAssetIfNeeded(layer.cachedImagePath, assetsDir))
+                else -> layer
+              }
+            }
+          page.copy(insertedImagePath = persistedPageImg, layers = persistedLayers)
+        }
+      val persistedSnap =
+        snapshot.copy(
+          pages = persistedPages,
+          selectedPageIdx = snapshot.selectedPageIdx.coerceIn(0, (persistedPages.size - 1).coerceAtLeast(0)),
+        )
+      File(draftDir, "draft.json").writeText(draftJson.encodeToString(persistedSnap))
+    }
+
+  suspend fun loadWorkspaceDraft(session: EditSessionSource): EditorDocumentSnapshot? =
+    withContext(Dispatchers.IO) {
+      val draftDir = draftDirForSession(session)
+      val draftFile = File(draftDir, "draft.json")
+      if (!draftFile.exists()) return@withContext null
+      runCatching {
+        val snap = draftJson.decodeFromString<EditorDocumentSnapshot>(draftFile.readText())
+        if (snap.pages.isEmpty()) return@withContext null
+        val invalidOriginalRef =
+          snap.pages.any { it.originalPageIndex != null && it.originalPageIndex >= session.originalPageCount }
+        if (invalidOriginalRef) return@withContext null
+
+        val stagedPages =
+          snap.pages.map { page ->
+            val stagedPageImg = page.insertedImagePath?.let { copyAssetIfNeeded(it, session.sessionDir) }
+            val stagedLayers =
+              page.layers.map { layer ->
+                when (layer) {
+                  is PdfEditLayer.SignatureLayer ->
+                    layer.copy(cachedSignaturePath = copyAssetIfNeeded(layer.cachedSignaturePath, session.sessionDir))
+                  is PdfEditLayer.ImageLayer ->
+                    layer.copy(cachedImagePath = copyAssetIfNeeded(layer.cachedImagePath, session.sessionDir))
+                  else -> layer
+                }
+              }
+            page.copy(insertedImagePath = stagedPageImg, layers = stagedLayers)
+          }
+        snap.copy(
+          pages = stagedPages,
+          selectedPageIdx = snap.selectedPageIdx.coerceIn(0, (stagedPages.size - 1).coerceAtLeast(0)),
+        )
+      }.getOrNull()
+    }
+
+  suspend fun clearWorkspaceDraft(session: EditSessionSource) =
+    withContext(Dispatchers.IO) {
+      draftDirForSession(session).deleteRecursively()
+    }
 }

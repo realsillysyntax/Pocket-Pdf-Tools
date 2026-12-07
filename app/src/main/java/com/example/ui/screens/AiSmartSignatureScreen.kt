@@ -14,6 +14,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,21 +26,32 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -57,6 +70,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Draw
@@ -90,28 +104,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.ads.DailyAllowanceManager
@@ -122,8 +144,13 @@ import com.example.pdf.AiSignatureEngine
 import com.example.pdf.DocumentSignatureAnalysis
 import com.example.pdf.SmartSignaturePlacement
 import com.example.pdf.TypedSignatureStyle
+import com.example.ui.components.InteractiveSignatureOverlay
+import com.example.ui.components.PdfReaderSwipeConfig
 import com.example.ui.components.PocketEmptyStateCard
 import com.example.ui.components.PocketStatusPill
+import com.example.ui.components.clampPanOffset
+import com.example.ui.components.computeFocalZoomPan
+import com.example.ui.components.resolveDoubleTapZoom
 import com.example.ui.theme.AiScanSweepBar
 import com.example.ui.theme.AnimatedActionState
 import com.example.ui.theme.PocketActionButton
@@ -131,10 +158,11 @@ import com.example.ui.theme.PocketBounceIconButton
 import com.example.ui.theme.PocketMotionSpecs
 import com.example.ui.theme.PocketNumericTextStyle
 import com.example.ui.theme.PocketOutlinedActionButton
+import com.example.ui.theme.PocketTonalActionButton
 import com.example.ui.theme.SketchCard
 import com.example.ui.theme.rememberPrefersReducedMotion
 import java.io.File
-import kotlin.math.roundToInt
+import kotlin.math.hypot
 import kotlinx.coroutines.launch
 
 private val SignatureInkPresets =
@@ -337,8 +365,10 @@ fun AiSmartSignatureScreen(
 
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         navigationIcon = {
           PocketBounceIconButton(
@@ -349,18 +379,11 @@ fun AiSmartSignatureScreen(
           }
         },
         title = {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-              text = "AI Smart Signature",
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
-            )
-            PocketStatusPill(
-              text = if (stage == 0) "CREATE" else "PREVIEW",
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-          }
+          Text(
+            text = "AI Smart Signature",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+          )
         },
         actions = {
           if (stage == 1) {
@@ -382,7 +405,7 @@ fun AiSmartSignatureScreen(
     AnimatedContent(
       targetState = stage,
       transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding(),
       label = "ai_sig_stage_transition",
     ) { currentStage ->
       if (currentStage == 0) {
@@ -622,7 +645,7 @@ fun AiSmartSignatureScreen(
                   PocketEmptyStateCard(
                     icon = Icons.Rounded.Draw,
                     title = "No Saved Signatures",
-                    subtitle = "No saved signatures yet. Draw a signature and tap Save to reuse it on future documents.",
+                    subtitle = "Draw a signature and tap Save to reuse it on future documents.",
                     primaryCtaText = "Draw Signature",
                     primaryCtaIcon = Icons.Rounded.Draw,
                     onPrimaryCta = { createTab = 0 },
@@ -669,6 +692,10 @@ fun AiSmartSignatureScreen(
       } else {
         // STAGE 1: AI DOCUMENT ANALYSIS & LIVE PREVIEW WORKSPACE
         val activePlacement = placements.firstOrNull { it.id == selectedPlacementId }
+        val activeUnconfirmedPlacement =
+          activePlacement?.takeIf { !it.isConfirmed }
+            ?: placements.lastOrNull { it.pageIndex == currentPage && !it.isConfirmed }
+        val pageLuminances = remember { mutableStateMapOf<Int, Float>() }
         val bgLuminance =
           remember(pageBitmap, activePlacement?.normCenterX, activePlacement?.normCenterY, activePlacement?.widthFraction) {
             val bmp = pageBitmap
@@ -679,9 +706,52 @@ fun AiSmartSignatureScreen(
               1f
             }
           }
+        LaunchedEffect(currentPage, bgLuminance, pageBitmap != null) {
+          if (pageBitmap != null) {
+            pageLuminances[currentPage] = bgLuminance
+          }
+        }
+        val stageScrollState = rememberScrollState()
+        var isDraggingOverlay by remember { mutableStateOf(false) }
+        val previewZoomConfig = remember { PdfReaderSwipeConfig() }
+        var previewZoom by remember { mutableFloatStateOf(1f) }
+        var previewSavedZoom by remember { mutableFloatStateOf(previewZoomConfig.doubleTapZoomScale) }
+        var previewPan by remember { mutableStateOf(Offset.Zero) }
+        var isPreviewGestureActive by remember { mutableStateOf(false) }
+        var previewViewportSize by remember { mutableStateOf(IntSize.Zero) }
+        LaunchedEffect(currentPage) {
+          isPreviewGestureActive = false
+          previewZoom = 1f
+          previewPan = Offset.Zero
+        }
+        val animatedPreviewZoom by
+          animateFloatAsState(
+            targetValue = previewZoom,
+            animationSpec =
+              if (isPreviewGestureActive || reducedMotion) snap() else PocketMotionSpecs.quickSpring(reducedMotion),
+            label = "ai_sig_preview_zoom",
+          )
+        val animatedPreviewPanX by
+          animateFloatAsState(
+            targetValue = previewPan.x,
+            animationSpec =
+              if (isPreviewGestureActive || reducedMotion) snap() else PocketMotionSpecs.quickSpring(reducedMotion),
+            label = "ai_sig_preview_pan_x",
+          )
+        val animatedPreviewPanY by
+          animateFloatAsState(
+            targetValue = previewPan.y,
+            animationSpec =
+              if (isPreviewGestureActive || reducedMotion) snap() else PocketMotionSpecs.quickSpring(reducedMotion),
+            label = "ai_sig_preview_pan_y",
+          )
+        val latestTouchingOverlay by rememberUpdatedState(isDraggingOverlay)
 
         Column(
-          modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+          modifier =
+            Modifier.fillMaxSize()
+              .verticalScroll(stageScrollState, enabled = !isDraggingOverlay)
+              .padding(12.dp),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           // AI Analyze & Page Switcher Row
@@ -703,7 +773,11 @@ fun AiSmartSignatureScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
               PocketBounceIconButton(
                 enabled = currentPage > 0,
-                onClick = { currentPage-- },
+                onClick = {
+                  val target = (currentPage - 1).coerceAtLeast(0)
+                  currentPage = target
+                  selectedPlacementId = placements.lastOrNull { it.pageIndex == target && !it.isConfirmed }?.id
+                },
                 modifier = Modifier.size(48.dp),
               ) {
                 Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = "Previous page")
@@ -714,7 +788,11 @@ fun AiSmartSignatureScreen(
               )
               PocketBounceIconButton(
                 enabled = currentPage < pdf.pageCount - 1,
-                onClick = { currentPage++ },
+                onClick = {
+                  val target = (currentPage + 1).coerceAtMost((pdf.pageCount - 1).coerceAtLeast(0))
+                  currentPage = target
+                  selectedPlacementId = placements.lastOrNull { it.pageIndex == target && !it.isConfirmed }?.id
+                },
                 modifier = Modifier.size(48.dp),
               ) {
                 Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = "Next page")
@@ -795,97 +873,197 @@ fun AiSmartSignatureScreen(
           }
 
           // Interactive Live PDF Page Preview
+          val pageAspect =
+            pageBitmap?.let { (it.width.toFloat() / it.height.coerceAtLeast(1)).coerceIn(0.45f, 1.8f) } ?: 0.72f
           BoxWithConstraints(
             modifier =
               Modifier.fillMaxWidth()
-                .aspectRatio(0.72f)
+                .aspectRatio(pageAspect)
                 .clip(RoundedCornerShape(12.dp))
+                .clipToBounds()
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)),
+                .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                .onSizeChanged { previewViewportSize = it }
+                .pointerInput(currentPage, previewZoomConfig) {
+                  detectTapGestures(
+                    onTap = { selectedPlacementId = null },
+                    onDoubleTap = { tapOffset ->
+                      if (latestTouchingOverlay) return@detectTapGestures
+                      isPreviewGestureActive = false
+                      val res =
+                        resolveDoubleTapZoom(
+                          currentZoom = previewZoom,
+                          savedPreviousZoom = previewSavedZoom,
+                          tapPoint = tapOffset,
+                          viewportSize = previewViewportSize,
+                          pageContentSize = previewViewportSize,
+                          config = previewZoomConfig,
+                        )
+                      previewZoom = res.nextZoom
+                      previewPan = res.nextPan
+                      previewSavedZoom = res.savedPreviousZoom
+                    },
+                  )
+                }
+                .pointerInput(currentPage, previewZoomConfig) {
+                  val touchSlop = viewConfiguration.touchSlop
+                  awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var hasMultiTouch = false
+                    var panDist = 0f
+                    var panActive = false
+                    try {
+                      do {
+                        val event = awaitPointerEvent()
+                        val activeCount = event.changes.count { it.pressed }
+                        if (activeCount >= 2) hasMultiTouch = true
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        val anyConsumedByChild = event.changes.any { it.isConsumed }
+
+                        if ((hasMultiTouch || zoomChange != 1f) && activeCount > 0 && centroid.isSpecified) {
+                          isPreviewGestureActive = true
+                          val oldZoom = previewZoom
+                          val newZoom = (oldZoom * zoomChange).coerceIn(1f, previewZoomConfig.maxZoomScale)
+                          previewZoom = newZoom
+                          if (newZoom > previewZoomConfig.zoomResetThreshold) {
+                            previewSavedZoom = newZoom
+                          }
+                          previewPan =
+                            computeFocalZoomPan(
+                              currentZoom = oldZoom,
+                              nextZoom = newZoom,
+                              currentPan = previewPan,
+                              panDelta = panChange,
+                              focalPoint = centroid,
+                              viewportSize = previewViewportSize,
+                              pageContentSize = previewViewportSize,
+                            )
+                          event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } else if (
+                          activeCount == 1 &&
+                          previewZoom > previewZoomConfig.zoomResetThreshold &&
+                          !anyConsumedByChild &&
+                          !latestTouchingOverlay
+                        ) {
+                          panDist += hypot(panChange.x, panChange.y)
+                          if (!panActive && panDist > touchSlop) {
+                            panActive = true
+                          }
+                          if (panActive && panChange != Offset.Zero) {
+                            isPreviewGestureActive = true
+                            previewPan =
+                              clampPanOffset(
+                                rawPan = previewPan + panChange,
+                                scale = previewZoom,
+                                viewportSize = previewViewportSize,
+                                pageContentSize = previewViewportSize,
+                              )
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                          }
+                        }
+                      } while (event.changes.any { it.pressed })
+                    } finally {
+                      isPreviewGestureActive = false
+                      if (previewZoom <= 1.005f) {
+                        previewZoom = 1f
+                        previewPan = Offset.Zero
+                      }
+                    }
+                  }
+                }
+                .testTag("ai_sig_preview_canvas"),
           ) {
             val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-            val density = LocalDensity.current
 
             if (isLoadingPage) {
               CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             } else {
-              AnimatedContent(
-                targetState = currentPage to pageBitmap,
-                transitionSpec = {
-                  val ms = PocketMotionSpecs.duration(140, reducedMotion)
-                  fadeIn(tween(ms)) togetherWith fadeOut(tween((ms * 0.7f).toInt().coerceAtLeast(1)))
-                },
-                label = "ai_sig_page_crossfade",
-                modifier = Modifier.fillMaxSize(),
-              ) { (_, bmp) ->
-                if (bmp != null) {
-                  Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PDF page preview",
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize(),
-                  )
-                } else {
-                  Box(modifier = Modifier.fillMaxSize())
-                }
-              }
-
-              // Render placements on current page (unless Before Preview is active)
-              if (!showBeforePreview && originalSignatureBitmap != null) {
-                placements.filter { it.pageIndex == currentPage }.forEach { pl ->
-                  val isSelected = pl.id == selectedPlacementId
-                  val styledBmp =
-                    remember(originalSignatureBitmap, pl, bgLuminance) {
-                      AiSignatureEngine.renderStyledSignatureBitmap(
-                        originalSignature = originalSignatureBitmap!!,
-                        inkColorInt = pl.inkColorInt,
-                        autoContrast = pl.autoContrast,
-                        backgroundLuminance = bgLuminance,
-                        opacity = pl.opacity,
-                        rotationDegrees = pl.rotationDegrees,
-                      )
-                    }
-                  val sigWpx = (containerW * pl.widthFraction).coerceIn(48f, containerW * 0.85f)
-                  val ratio = styledBmp.height.toFloat() / styledBmp.width.coerceAtLeast(1)
-                  val sigHpx = sigWpx * ratio
-                  val offsetX = (pl.normCenterX * containerW - sigWpx / 2f).roundToInt()
-                  val offsetY = (pl.normCenterY * containerH - sigHpx / 2f).roundToInt()
-
-                  Box(
-                    modifier =
-                      Modifier.offset { IntOffset(offsetX, offsetY) }
-                        .size(
-                          width = with(density) { sigWpx.toDp() },
-                          height = with(density) { sigHpx.toDp() },
-                        )
-                        .border(
-                          width = if (isSelected) 1.5.dp else 0.dp,
-                          color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                          shape = RoundedCornerShape(4.dp),
-                        )
-                        .pointerInput(pl.id) {
-                          detectTransformGestures { _, pan, zoom, rotation ->
-                            selectedPlacementId = pl.id
-                            val idx = placements.indexOfFirst { it.id == pl.id }
-                            if (idx >= 0) {
-                              val cur = placements[idx]
-                              placements[idx] =
-                                cur.copy(
-                                  normCenterX = (cur.normCenterX + pan.x / containerW).coerceIn(0.08f, 0.92f),
-                                  normCenterY = (cur.normCenterY + pan.y / containerH).coerceIn(0.08f, 0.92f),
-                                  widthFraction = (cur.widthFraction * zoom).coerceIn(0.12f, 0.65f),
-                                  rotationDegrees = (cur.rotationDegrees + rotation).coerceIn(-45f, 45f),
-                                )
-                            }
-                          }
-                        },
-                  ) {
+              Box(
+                modifier =
+                  Modifier.fillMaxSize().graphicsLayer {
+                    scaleX = animatedPreviewZoom
+                    scaleY = animatedPreviewZoom
+                    translationX = animatedPreviewPanX
+                    translationY = animatedPreviewPanY
+                  }
+              ) {
+                AnimatedContent(
+                  targetState = currentPage to pageBitmap,
+                  transitionSpec = {
+                    val ms = PocketMotionSpecs.duration(140, reducedMotion)
+                    fadeIn(tween(ms)) togetherWith fadeOut(tween((ms * 0.7f).toInt().coerceAtLeast(1)))
+                  },
+                  label = "ai_sig_page_crossfade",
+                  modifier = Modifier.fillMaxSize(),
+                ) { (_, bmp) ->
+                  if (bmp != null) {
                     Image(
-                      bitmap = styledBmp.asImageBitmap(),
-                      contentDescription = "Signature placement",
-                      contentScale = ContentScale.Fit,
+                      bitmap = bmp.asImageBitmap(),
+                      contentDescription = "PDF page preview",
+                      contentScale = ContentScale.FillBounds,
+                      filterQuality = FilterQuality.High,
                       modifier = Modifier.fillMaxSize(),
+                    )
+                  } else {
+                    Box(modifier = Modifier.fillMaxSize())
+                  }
+                }
+
+                // Render interactive signature overlays on current page (unless Before Preview is active)
+                if (!showBeforePreview && originalSignatureBitmap != null) {
+                  placements.filter { it.pageIndex == currentPage }.forEach { pl ->
+                    val isSelected = pl.id == selectedPlacementId
+                    val styledBmp =
+                      remember(
+                        originalSignatureBitmap,
+                        pl.inkColorInt,
+                        pl.autoContrast,
+                        bgLuminance,
+                        pl.opacity,
+                      ) {
+                        AiSignatureEngine.renderStyledSignatureBitmap(
+                          originalSignature = originalSignatureBitmap!!,
+                          inkColorInt = pl.inkColorInt,
+                          autoContrast = pl.autoContrast,
+                          backgroundLuminance = bgLuminance,
+                          opacity = pl.opacity,
+                          rotationDegrees = 0f,
+                        )
+                      }
+                    InteractiveSignatureOverlay(
+                      signatureId = pl.id.toString(),
+                      styledBitmap = styledBmp,
+                      normCenterX = pl.normCenterX,
+                      normCenterY = pl.normCenterY,
+                      widthFraction = pl.widthFraction,
+                      rotationDegrees = pl.rotationDegrees,
+                      pageWidthPx = containerW,
+                      pageHeightPx = containerH,
+                      isSelected = isSelected,
+                      isConfirmed = pl.isConfirmed,
+                      testTagPrefix = "ai_sig",
+                      onSelect = { selectedPlacementId = pl.id },
+                      onTouchActiveChange = { active -> isDraggingOverlay = active },
+                      onBeginGesture = {
+                        isDraggingOverlay = true
+                        pushUndoSnapshot()
+                      },
+                      onTransformChange = { nextCx, nextCy, nextWf, nextRot ->
+                        val idx = placements.indexOfFirst { it.id == pl.id }
+                        if (idx >= 0) {
+                          placements[idx] =
+                            placements[idx].copy(
+                              normCenterX = nextCx,
+                              normCenterY = nextCy,
+                              widthFraction = nextWf,
+                              rotationDegrees = nextRot,
+                            )
+                        }
+                      },
+                      onEndGesture = { isDraggingOverlay = false },
                     )
                   }
                 }
@@ -906,6 +1084,61 @@ fun AiSmartSignatureScreen(
                     color = Color.White,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+              }
+            }
+          }
+
+          AnimatedVisibility(
+            visible = activeUnconfirmedPlacement != null,
+            enter = PocketMotionSpecs.panelEnter(reducedMotion),
+            exit = PocketMotionSpecs.panelExit(reducedMotion),
+          ) {
+            activeUnconfirmedPlacement?.let { pending ->
+              SketchCard(
+                seed = 59,
+                modifier = Modifier.fillMaxWidth().testTag("ai_sig_placement_bar"),
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = "Drag, resize corners, or rotate",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                  )
+                  PocketOutlinedActionButton(
+                    onClick = {
+                      pushUndoSnapshot()
+                      placements.removeAll { it.id == pending.id }
+                      selectedPlacementId = placements.firstOrNull { it.pageIndex == currentPage }?.id
+                    },
+                    text = "Cancel",
+                    idleIcon = Icons.Rounded.Close,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("ai_sig_cancel_placement_button"),
+                  )
+                  PocketActionButton(
+                    onClick = {
+                      pushUndoSnapshot()
+                      val idx = placements.indexOfFirst { it.id == pending.id }
+                      if (idx >= 0) {
+                        placements[idx] = placements[idx].copy(isConfirmed = true)
+                      }
+                      selectedPlacementId = null
+                    },
+                    text = "Confirm",
+                    idleIcon = Icons.Rounded.Check,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("ai_sig_confirm_placement_button"),
                   )
                 }
               }
@@ -967,6 +1200,17 @@ fun AiSmartSignatureScreen(
                     text = "Add Copy",
                     idleIcon = Icons.Rounded.Add,
                   )
+                  if (activePlacement.isConfirmed) {
+                    PocketTonalActionButton(
+                      onClick = {
+                        pushUndoSnapshot()
+                        updateSelectedPlacement { it.copy(isConfirmed = false) }
+                      },
+                      text = "Reposition",
+                      idleIcon = Icons.Rounded.Draw,
+                      modifier = Modifier.testTag("ai_sig_reposition_button"),
+                    )
+                  }
                   PocketBounceIconButton(
                     onClick = {
                       pushUndoSnapshot()
@@ -1079,7 +1323,7 @@ fun AiSmartSignatureScreen(
                     outputPdf = outFile,
                     originalSignature = sigBmp,
                     placements = placements.toList(),
-                    pageLuminanceProvider = { _, _ -> bgLuminance },
+                    pageLuminanceProvider = { pageIdx, _ -> pageLuminances[pageIdx] ?: bgLuminance },
                   )
                 }.onSuccess { signedFile ->
                   isExporting = false

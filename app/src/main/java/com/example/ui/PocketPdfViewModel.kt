@@ -20,9 +20,18 @@ import com.example.ads.RewardBalances
 import com.example.ads.RewardType
 import com.example.ads.RewardUnlockTarget
 import com.example.ads.RewardedAdManager
+import com.example.data.AppNotificationEntity
 import com.example.data.ManagedPdfEntity
 import com.example.data.RewardRepository
 import com.example.data.RewardTransactionEntity
+import com.example.document.DocumentFormat
+import com.example.document.DocumentTypeDetector
+import com.example.notifications.NotificationDestinationType
+import com.example.notifications.NotificationPermissionHelper
+import com.example.notifications.NotificationPermissionStatus
+import com.example.notifications.NotificationSettingGroup
+import com.example.notifications.NotificationSettingsState
+import com.example.notifications.SmartNotificationManager
 import com.example.pdf.CompressionQuality
 import com.example.pdf.DoodleStrokeData
 import com.example.pdf.EditablePdfImage
@@ -35,6 +44,12 @@ import com.example.pdf.PdfRepository
 import com.example.pdf.PdfSearchMatch
 import com.example.pdf.PdfShapeType
 import com.example.pdf.TextMarkupType
+import com.example.permissions.PermissionsManager
+import com.example.storage.SaveUriResult
+import com.example.storage.StorageAccessManager
+import com.example.storage.StorageAccessStatus
+import com.example.storage.StorageGrantOutcome
+import com.example.work.BackgroundDocumentWorkScheduler
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.CustomAppThemeSpec
@@ -79,6 +94,7 @@ enum class ViewerLaunchMode {
 data class PendingViewerNavigation(
   val pdfId: Long,
   val mode: ViewerLaunchMode = ViewerLaunchMode.VIEW,
+  val isUniversalDocument: Boolean = false,
 )
 
 data class DirectWorkspaceSession(
@@ -93,6 +109,9 @@ class PocketPdfViewModel(
   private val rewardRepository: RewardRepository,
   private val consentManager: ConsentManager,
   private val rewardedAdManager: RewardedAdManager,
+  private val notificationManager: SmartNotificationManager? = null,
+  private val storageAccessManager: StorageAccessManager? = null,
+  private val permissionsManager: PermissionsManager? = null,
 ) : ViewModel() {
 
   private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -194,6 +213,38 @@ class PocketPdfViewModel(
   private val _pendingViewerNav = MutableStateFlow<PendingViewerNavigation?>(null)
   val pendingViewerNav: StateFlow<PendingViewerNavigation?> = _pendingViewerNav.asStateFlow()
 
+  val notifications: StateFlow<List<AppNotificationEntity>> =
+    (notificationManager?.allNotifications ?: kotlinx.coroutines.flow.flowOf(emptyList()))
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+      )
+
+  val unreadNotificationCount: StateFlow<Int> =
+    (notificationManager?.unreadCount ?: kotlinx.coroutines.flow.flowOf(0))
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = 0,
+      )
+
+  val notificationSettings: StateFlow<NotificationSettingsState> =
+    notificationManager?.preferencesStore?.state
+      ?: MutableStateFlow(NotificationSettingsState()).asStateFlow()
+
+  private val _showNotificationPermissionPrompt = MutableStateFlow(false)
+  val showNotificationPermissionPrompt: StateFlow<Boolean> =
+    _showNotificationPermissionPrompt.asStateFlow()
+
+  val storageAccessStatus: StateFlow<StorageAccessStatus> =
+    storageAccessManager?.status
+      ?: MutableStateFlow(StorageAccessStatus()).asStateFlow()
+
+  private val _showStoragePermissionPrompt = MutableStateFlow(false)
+  val showStoragePermissionPrompt: StateFlow<Boolean> =
+    _showStoragePermissionPrompt.asStateFlow()
+
   var pendingCameraUri: Uri? = null
   var pendingIdCardSide: Int = 0 // 1 = front, 2 = back
   var pendingExportSourceFile: File? = null
@@ -233,6 +284,14 @@ class PocketPdfViewModel(
         }
       } finally {
         _isInitialLoading.value = false
+        if (prefs.getBoolean(KEY_ONBOARDING_DONE, false)) {
+          viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+              val docCount = pdfRepository.countPdfs()
+              notificationManager?.maybeNotifyGentleReminder(docCount)
+            }
+          }
+        }
       }
     }
   }
@@ -289,6 +348,178 @@ class PocketPdfViewModel(
 
   fun openPdfDirectly(pdfId: Long, mode: ViewerLaunchMode = ViewerLaunchMode.VIEW) {
     _pendingViewerNav.value = PendingViewerNavigation(pdfId, mode)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Smart Notification Center & Permission Flow
+  // ---------------------------------------------------------------------------
+
+  fun getNotificationPermissionStatus(): NotificationPermissionStatus =
+    notificationManager?.permissionStatus()
+      ?: NotificationPermissionStatus(
+        requiresRuntimePermission = NotificationPermissionHelper.requiresRuntimePermission(),
+        isPostNotificationsGranted = NotificationPermissionHelper.isPostNotificationsGranted(appContext),
+        areOsNotificationsEnabled = NotificationPermissionHelper.areOsNotificationsEnabled(appContext),
+        hasShownPrompt = false,
+        userDeclined = false,
+      )
+
+  fun onMeaningfulTaskCompleted() {
+    if (_showOnboarding.value) return
+    val mgr = notificationManager
+    if (mgr != null && mgr.shouldOfferPermissionPromptAfterTask()) {
+      mgr.preferencesStore.recordExplanationShown()
+      _showNotificationPermissionPrompt.value = true
+      return
+    }
+    if (!_showNotificationPermissionPrompt.value &&
+      storageAccessManager?.shouldOfferStorageAccessPrompt() == true
+    ) {
+      storageAccessManager.recordExplanationShown()
+      _showStoragePermissionPrompt.value = true
+    }
+  }
+
+  fun requestNotificationPermissionPromptManually() {
+    val current = getNotificationPermissionStatus()
+    if (current.canPostSystemNotifications) {
+      // Already granted — preserve existing grant and do not overwrite or re-ask.
+      return
+    }
+    _showNotificationPermissionPrompt.value = true
+  }
+
+  fun dismissNotificationPermissionPrompt(userDeclined: Boolean) {
+    _showNotificationPermissionPrompt.value = false
+    if (userDeclined) {
+      notificationManager?.preferencesStore?.recordUserDeclinedPermissionPrompt()
+    }
+  }
+
+  fun refreshStorageAccessStatus(): StorageAccessStatus {
+    permissionsManager?.refreshAll()
+    return storageAccessManager?.refreshStatus() ?: StorageAccessStatus()
+  }
+
+  fun requestStorageAccessPromptManually() {
+    val storage = storageAccessManager ?: return
+    if (storage.hasExistingStoragePermission()) {
+      // Already granted — preserve existing permission and never overwrite.
+      _statusBanner.value =
+        "Storage & file access already granted (${storage.status.value.grantedFolderName ?: "Device Folder"})."
+      return
+    }
+    _showStoragePermissionPrompt.value = true
+  }
+
+  fun dismissStoragePermissionPrompt(userDeclined: Boolean) {
+    _showStoragePermissionPrompt.value = false
+    if (userDeclined) {
+      storageAccessManager?.recordUserDeclined()
+    }
+  }
+
+  fun onStorageTreePermissionResult(uri: Uri?) {
+    _showStoragePermissionPrompt.value = false
+    val storage = storageAccessManager ?: return
+    when (storage.registerGrantedFolderUri(uri, allowOverwrite = false)) {
+      StorageGrantOutcome.ALREADY_EXISTS_PRESERVED -> {
+        _statusBanner.value = "Existing storage & file access permission preserved."
+      }
+      StorageGrantOutcome.GRANTED -> {
+        val folderName = storage.status.value.grantedFolderName ?: "Device Folder"
+        _statusBanner.value = "Storage & file access enabled for \"$folderName\"."
+      }
+      StorageGrantOutcome.CANCELLED_OR_FAILED -> {
+        if (uri != null) {
+          _statusBanner.value = "Could not persist folder access. One-time file picking stays ready."
+        }
+      }
+    }
+  }
+
+  fun importFromConnectedStorageFolder() {
+    val storage = storageAccessManager ?: return
+    if (!storage.hasExistingStoragePermission()) {
+      requestStorageAccessPromptManually()
+      return
+    }
+    viewModelScope.launch {
+      _busyMessage.value = "Checking connected folder..."
+      _isBusy.value = true
+      try {
+        val folderDocs = withContext(Dispatchers.IO) { storage.listDocumentsInGrantedFolder() }
+        val existingNames = pdfs.value.map { it.displayName.lowercase() }.toSet()
+        val toImport = folderDocs.filter { it.displayName.lowercase() !in existingNames }.take(20)
+        var importedCount = 0
+        withContext(Dispatchers.IO) {
+          toImport.forEach { item ->
+            runCatching {
+              pdfRepository.importDocument(item.documentUri)
+              importedCount++
+            }
+          }
+        }
+        _statusBanner.value =
+          if (importedCount > 0) {
+            "Imported $importedCount document${if (importedCount == 1) "" else "s"} from connected folder."
+          } else {
+            "Connected folder is up to date — no existing files overwritten."
+          }
+      } finally {
+        _isBusy.value = false
+      }
+    }
+  }
+
+  fun onSystemNotificationPermissionResult(granted: Boolean) {
+    _showNotificationPermissionPrompt.value = false
+    notificationManager?.preferencesStore?.recordSystemPermissionOutcome(granted)
+    _statusBanner.value =
+      if (granted) "Notifications enabled for PDF tasks & updates."
+      else "Notifications stay off. Your In-App Notification Center will still keep task updates."
+  }
+
+  fun openAndroidNotificationSettings() {
+    NotificationPermissionHelper.openSystemNotificationSettings(appContext)
+  }
+
+  fun setNotificationSetting(group: NotificationSettingGroup, enabled: Boolean) {
+    notificationManager?.preferencesStore?.setSettingGroupEnabled(group, enabled)
+  }
+
+  fun markNotificationRead(id: Long) {
+    viewModelScope.launch { notificationManager?.markAsRead(id) }
+  }
+
+  fun markAllNotificationsRead() {
+    viewModelScope.launch { notificationManager?.markAllAsRead() }
+  }
+
+  fun deleteNotification(id: Long) {
+    viewModelScope.launch { notificationManager?.deleteNotification(id) }
+  }
+
+  fun clearAllNotifications() {
+    viewModelScope.launch { notificationManager?.clearAllNotifications() }
+  }
+
+  fun notifyExternalOcrComplete(summary: String) {
+    notificationManager?.notifyOcrComplete(
+      title = "Photo OCR Complete",
+      summary = summary,
+      destination = NotificationDestinationType.PHOTO_OCR,
+    )
+    onMeaningfulTaskCompleted()
+  }
+
+  fun notifyExternalExportComplete(fileName: String) {
+    notificationManager?.notifyExportComplete(
+      fileName = fileName,
+      detail = "Exported document ready to open or share.",
+      destination = NotificationDestinationType.FILES,
+    )
+    onMeaningfulTaskCompleted()
   }
 
   fun initializeConsentAndAds(activity: Activity) {
@@ -568,18 +799,165 @@ class PocketPdfViewModel(
   // ===========================================================================
 
   fun importPdf(uri: Uri, openAfter: Boolean = true) {
-    runTaskImmediate("Importing PDF") {
-      val saved = pdfRepository.importPdf(uri)
-      if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
-      "Imported \"${saved.displayName}\" (${saved.pageCount} pages)"
+    runTaskImmediate("Importing document") {
+      permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
+      val saved = pdfRepository.importDocument(uri)
+      val format = DocumentFormat.fromManagedEntity(saved)
+      if (openAfter) {
+        _pendingViewerNav.value =
+          PendingViewerNavigation(
+            pdfId = saved.id,
+            mode = ViewerLaunchMode.VIEW,
+            isUniversalDocument = !format.isPdf,
+          )
+      }
+      "Imported \"${saved.displayName}\" (${format.shortBadge})"
     }
   }
 
   fun openExternalPdfUri(uri: Uri) {
-    runTaskImmediate("Opening PDF") {
-      val saved = pdfRepository.importPdf(uri)
-      _pendingViewerNav.value = PendingViewerNavigation(saved.id)
-      "Opened \"${saved.displayName}\" (${saved.pageCount} pages)"
+    openExternalDocumentUris(listOf(uri))
+  }
+
+  fun openExternalDocumentUris(uris: List<Uri>) {
+    if (uris.isEmpty()) return
+    runTaskImmediate("Opening document") {
+      var firstOpened: Pair<ManagedPdfEntity, DocumentFormat>? = null
+      var importedCount = 0
+      var lastError: String? = null
+      uris.forEach { uri ->
+        permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
+        val result = runCatching { pdfRepository.importDocument(uri) }
+        result
+          .onSuccess { saved ->
+            importedCount++
+            if (firstOpened == null) {
+              firstOpened = saved to DocumentFormat.fromManagedEntity(saved)
+            }
+          }
+          .onFailure { err ->
+            lastError = err.localizedMessage ?: "Unsupported or unreadable file."
+          }
+      }
+      val primary = firstOpened
+      if (primary == null) {
+        throw IllegalArgumentException(lastError ?: "Selected file format is not supported.")
+      }
+      _pendingViewerNav.value =
+        PendingViewerNavigation(
+          pdfId = primary.first.id,
+          mode = ViewerLaunchMode.VIEW,
+          isUniversalDocument = !primary.second.isPdf,
+        )
+      if (importedCount > 1) {
+        "Imported $importedCount documents; opened \"${primary.first.displayName}\""
+      } else {
+        "Opened \"${primary.first.displayName}\" (${primary.second.shortBadge})"
+      }
+    }
+  }
+
+  fun convertDocumentToPdf(doc: ManagedPdfEntity, backgroundIfLarge: Boolean = false) {
+    val file = File(doc.filePath)
+    if (!file.exists()) {
+      val msg = "Source file '${doc.displayName}' is missing from storage."
+      _statusBanner.value = msg
+      notificationManager?.notifyProcessingError("Convert to PDF", msg)
+      return
+    }
+    if (backgroundIfLarge && file.length() > 512_000L) {
+      BackgroundDocumentWorkScheduler.enqueueConversionToPdf(appContext, doc.id)
+      _statusBanner.value = "Converting \"${doc.displayName}\" in background…"
+      return
+    }
+    runTaskImmediate("Converting to PDF") {
+      val converted = pdfRepository.convertDocumentToPdf(doc)
+      _pendingViewerNav.value = PendingViewerNavigation(converted.id, ViewerLaunchMode.VIEW, false)
+      notificationManager?.notifyConversionComplete(
+        title = "PDF Conversion Complete",
+        message = "Converted \"${doc.displayName}\" to \"${converted.displayName}\" (${converted.pageCount} page(s)).",
+        pdfId = converted.id,
+        filePath = converted.filePath,
+      )
+      onMeaningfulTaskCompleted()
+      "Converted to \"${converted.displayName}\""
+    }
+  }
+
+  fun toggleFavorite(doc: ManagedPdfEntity) {
+    viewModelScope.launch {
+      runCatching { pdfRepository.toggleFavorite(doc) }
+    }
+  }
+
+  fun markDocumentOpened(docId: Long) {
+    viewModelScope.launch {
+      runCatching { pdfRepository.markDocumentOpened(docId) }
+    }
+  }
+
+  fun refreshDocumentStats(doc: ManagedPdfEntity) {
+    viewModelScope.launch {
+      runCatching { pdfRepository.refreshDocumentFileStats(doc) }
+    }
+  }
+
+  fun registerConvertedCopy(file: File, format: DocumentFormat, openAfter: Boolean = true) {
+    runTaskImmediate("Saving ${format.shortBadge} copy") {
+      val saved = pdfRepository.registerDocumentFile(file, format)
+      if (openAfter) {
+        _pendingViewerNav.value =
+          PendingViewerNavigation(saved.id, ViewerLaunchMode.VIEW, !format.isPdf)
+      }
+      "Saved \"${saved.displayName}\""
+    }
+  }
+
+  fun saveFileAsToUri(
+    sourceFile: File,
+    destinationUri: Uri,
+    format: DocumentFormat,
+  ) {
+    runTaskImmediate("Saving ${sourceFile.name}") {
+      val result =
+        permissionsManager?.saveDocumentToUriSafely(sourceFile, destinationUri)
+          ?: storageAccessManager?.copyFileToDestinationUri(sourceFile, destinationUri)
+          ?: run {
+            pdfEngine.copyFileToUri(sourceFile, destinationUri)
+            SaveUriResult.Success(sourceFile.length())
+          }
+      when (result) {
+        is SaveUriResult.Success -> {
+          notificationManager?.notifyExportComplete(
+            fileName = sourceFile.name,
+            detail = "Saved a copy to your chosen storage location.",
+            filePath = sourceFile.absolutePath,
+            mimeType = format.primaryMimeType,
+          )
+          onMeaningfulTaskCompleted()
+          "Saved \"${sourceFile.name}\" successfully"
+        }
+        is SaveUriResult.PermissionDenied -> throw SecurityException(result.message)
+        is SaveUriResult.SourceMissing -> throw IllegalStateException(result.message)
+        is SaveUriResult.WriteFailed -> throw IllegalStateException(result.message)
+      }
+    }
+  }
+
+  fun saveExportedPdfToLibrary(builtFile: File, desiredName: String) {
+    viewModelScope.launch {
+      runCatching {
+        val saved = pdfRepository.saveBuiltFileToLibrary(builtFile, desiredName)
+        _statusBanner.value = "Saved \"${saved.displayName}\" to library"
+        notificationManager?.notifyExportComplete(
+          fileName = saved.displayName,
+          detail = "Saved OCR PDF copy to Pocket PDF library (${saved.pageCount} page(s)).",
+          pdfId = saved.id,
+        )
+        onMeaningfulTaskCompleted()
+      }.onFailure { err ->
+        _statusBanner.value = err.message ?: "Could not save exported PDF copy."
+      }
     }
   }
 
@@ -622,6 +1000,13 @@ class PocketPdfViewModel(
               files = jpgs,
               mimeType = "image/jpeg",
             )
+          notificationManager?.notifyConversionComplete(
+            title = "PDF to JPG Complete",
+            message = "Exported ${jpgs.size} JPG page(s) from \"${file.name}\".",
+            destination = NotificationDestinationType.FILES,
+            dedupSuffix = "jpg_${file.name}_${jpgs.size}",
+          )
+          onMeaningfulTaskCompleted()
           "Exported ${jpgs.size} JPG page(s)"
         }
       com.example.ui.components.PdfToolAction.PDF_TO_WORD ->
@@ -635,6 +1020,13 @@ class PocketPdfViewModel(
               files = listOf(docx),
               mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             )
+          notificationManager?.notifyConversionComplete(
+            title = "PDF to Word Complete",
+            message = "Converted \"${file.name}\" to ${docx.name}.",
+            destination = NotificationDestinationType.FILES,
+            dedupSuffix = "pdf2docx_${docx.name}",
+          )
+          onMeaningfulTaskCompleted()
           "Converted to ${docx.name}"
         }
       com.example.ui.components.PdfToolAction.PDF_TO_PPT ->
@@ -648,6 +1040,13 @@ class PocketPdfViewModel(
               files = listOf(pptx),
               mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             )
+          notificationManager?.notifyConversionComplete(
+            title = "PDF to PPT Complete",
+            message = "Converted \"${file.name}\" to ${pptx.name}.",
+            destination = NotificationDestinationType.FILES,
+            dedupSuffix = "pdf2ppt_${pptx.name}",
+          )
+          onMeaningfulTaskCompleted()
           "Converted to ${pptx.name}"
         }
       com.example.ui.components.PdfToolAction.PAGE_OCR ->
@@ -659,6 +1058,13 @@ class PocketPdfViewModel(
               title = "OCR Text — ${file.name} (Page 1)",
               content = text,
             )
+          notificationManager?.notifyOcrComplete(
+            title = "Page OCR Complete",
+            summary = "Extracted offline text from \"${file.name}\" (Page 1).",
+            destination = NotificationDestinationType.PHOTO_OCR,
+            dedupSuffix = "ocr_uri_${file.name}",
+          )
+          onMeaningfulTaskCompleted()
           "Extracted text offline"
         }
       com.example.ui.components.PdfToolAction.PRINT_PDF ->
@@ -688,6 +1094,15 @@ class PocketPdfViewModel(
         report.outputFile
       }
     val saved = pdfRepository.registerFile(finalFile)
+    val summary =
+      if (report.retainedOriginal) "Already optimized."
+      else "Saved ${report.savedPercent}% (${(report.compressedBytes / 1024L).coerceAtLeast(1L)} KB)."
+    notificationManager?.notifyCompressionComplete(
+      fileName = saved.displayName,
+      summary = summary,
+      pdfId = saved.id,
+    )
+    onMeaningfulTaskCompleted()
     return saved to report
   }
 
@@ -698,12 +1113,26 @@ class PocketPdfViewModel(
     outputName: String,
   ): ManagedPdfEntity {
     val split = pdfEngine.splitPdf(file, startPage, endPage, outputName)
-    return pdfRepository.registerFile(split)
+    val saved = pdfRepository.registerFile(split)
+    notificationManager?.notifyConversionComplete(
+      title = "PDF Split Complete",
+      message = "Extracted pages $startPage–$endPage into \"${saved.displayName}\".",
+      pdfId = saved.id,
+    )
+    onMeaningfulTaskCompleted()
+    return saved
   }
 
   suspend fun executeDirectMerge(files: List<File>, outputName: String): ManagedPdfEntity {
     val merged = pdfEngine.mergePdfs(files, outputName)
-    return pdfRepository.registerFile(merged)
+    val saved = pdfRepository.registerFile(merged)
+    notificationManager?.notifyConversionComplete(
+      title = "PDF Merge Complete",
+      message = "Merged ${files.size} PDFs into \"${saved.displayName}\" (${saved.pageCount} pages).",
+      pdfId = saved.id,
+    )
+    onMeaningfulTaskCompleted()
+    return saved
   }
 
   suspend fun executeDirectLock(file: File, password: String): ManagedPdfEntity {
@@ -734,21 +1163,62 @@ class PocketPdfViewModel(
     runTaskImmediate(if (enhanceScan) "Enhancing Smart Scan" else "Converting images to PDF") {
       val saved = pdfRepository.createPdfFromImages(uris, outputName, enhanceScan = enhanceScan)
       if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
+      notificationManager?.notifyConversionComplete(
+        title = if (enhanceScan) "Smart Scan PDF Ready" else "Image to PDF Complete",
+        message = "Created \"${saved.displayName}\" (${saved.pageCount} pages).",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       "Saved \"${saved.displayName}\" (${saved.pageCount} pages)"
     }
   }
 
+  suspend fun getImageProjectForPdf(pdf: ManagedPdfEntity): com.example.pdf.ImageProjectRecord? =
+    pdfRepository.getImageProjectForPdf(pdf)
+
+  suspend fun getImageProjectById(projectId: String): com.example.pdf.ImageProjectRecord? =
+    pdfRepository.getImageProjectById(projectId)
+
+  fun toEditableImages(record: com.example.pdf.ImageProjectRecord): List<EditablePdfImage> =
+    com.example.pdf.ImageToPdfProjectStore(appContext).toEditableImages(record)
+
+  fun toImageToPdfSettings(record: com.example.pdf.ImageProjectRecord): ImageToPdfSettings =
+    com.example.pdf.ImageToPdfProjectStore(appContext).toSettings(record)
+
   fun createAdvancedPdfFromImages(
     items: List<EditablePdfImage>,
     settings: ImageToPdfSettings,
+    existingProjectId: String? = null,
+    overwriteTargetPdf: ManagedPdfEntity? = null,
     onCompleted: (ManagedPdfEntity) -> Unit = {},
   ) {
     if (items.isEmpty()) return
-    runTaskImmediate("Converting ${items.size} image(s) to PDF") {
-      val saved = pdfRepository.createAdvancedPdfFromImages(items, settings)
+    val isUpdate = overwriteTargetPdf != null
+    runTaskImmediate(
+      if (isUpdate) "Updating PDF (${items.size} image(s))"
+      else "Converting ${items.size} image(s) to PDF"
+    ) {
+      val saved =
+        pdfRepository.createAdvancedPdfFromImages(
+          items = items,
+          settings = settings,
+          existingProjectId = existingProjectId,
+          overwriteTargetPdf = overwriteTargetPdf,
+        )
       onCompleted(saved)
-      _pendingViewerNav.value = PendingViewerNavigation(saved.id)
-      "Created \"${saved.displayName}\" (${saved.pageCount} pages)"
+      if (!isUpdate) {
+        _pendingViewerNav.value = PendingViewerNavigation(saved.id)
+      }
+      notificationManager?.notifyConversionComplete(
+        title = if (isUpdate) "Image PDF Updated" else "Image to PDF Complete",
+        message =
+          if (isUpdate) "Updated \"${saved.displayName}\" (${saved.pageCount} pages)."
+          else "Created \"${saved.displayName}\" (${saved.pageCount} pages).",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
+      if (isUpdate) "Updated \"${saved.displayName}\" (${saved.pageCount} pages)"
+      else "Created \"${saved.displayName}\" (${saved.pageCount} pages)"
     }
   }
 
@@ -761,6 +1231,12 @@ class PocketPdfViewModel(
           outputName = "IDCard_${System.currentTimeMillis() / 1000}",
         )
       if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
+      notificationManager?.notifyConversionComplete(
+        title = "ID Card PDF Complete",
+        message = "Created \"${saved.displayName}\".",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       "Created ID Card PDF \"${saved.displayName}\""
     }
   }
@@ -769,6 +1245,12 @@ class PocketPdfViewModel(
     runTaskImmediate("Converting DOCX to PDF") {
       val saved = pdfRepository.convertDocxToPdf(uri)
       if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
+      notificationManager?.notifyConversionComplete(
+        title = "DOCX to PDF Complete",
+        message = "Converted Word document to \"${saved.displayName}\" (${saved.pageCount} pages).",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       "Converted Word document to \"${saved.displayName}\" (${saved.pageCount} pages)"
     }
   }
@@ -777,6 +1259,12 @@ class PocketPdfViewModel(
     runTaskImmediate("Converting PPT to PDF") {
       val saved = pdfRepository.convertPptxToPdf(uri)
       if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
+      notificationManager?.notifyConversionComplete(
+        title = "PPT to PDF Complete",
+        message = "Converted slides to \"${saved.displayName}\" (${saved.pageCount} pages).",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       "Converted slides to \"${saved.displayName}\" (${saved.pageCount} pages)"
     }
   }
@@ -789,6 +1277,19 @@ class PocketPdfViewModel(
       val (saved, report) = pdfRepository.compressPdf(pdf, quality)
       val origKb = (report.originalBytes / 1024L).coerceAtLeast(1L)
       val newKb = (report.compressedBytes / 1024L).coerceAtLeast(1L)
+      val summary =
+        if (report.retainedOriginal) {
+          "Already optimized (${origKb} KB)."
+        } else {
+          val savedKb = (report.savedBytes / 1024L).coerceAtLeast(1L)
+          "${origKb} KB → ${newKb} KB (Saved ${savedKb} KB / ${report.savedPercent}%)"
+        }
+      notificationManager?.notifyCompressionComplete(
+        fileName = saved.displayName,
+        summary = summary,
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       if (report.retainedOriginal) {
         "Already optimized (${origKb} KB). Original file retained without creating a larger copy."
       } else {
@@ -808,6 +1309,12 @@ class PocketPdfViewModel(
           files = jpgFiles,
           mimeType = "image/jpeg",
         )
+      notificationManager?.notifyConversionComplete(
+        title = "PDF to JPG Complete",
+        message = "Exported ${jpgFiles.size} JPG image(s) for \"${pdf.displayName}\".",
+        pdfId = pdf.id,
+      )
+      onMeaningfulTaskCompleted()
       "Exported ${jpgFiles.size} JPG page(s)"
     }
   }
@@ -822,6 +1329,13 @@ class PocketPdfViewModel(
           files = listOf(docx),
           mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         )
+      notificationManager?.notifyConversionComplete(
+        title = "PDF to Word Complete",
+        message = "Converted \"${pdf.displayName}\" to ${docx.name}.",
+        pdfId = pdf.id,
+        destination = NotificationDestinationType.FILES,
+      )
+      onMeaningfulTaskCompleted()
       "Converted \"${pdf.displayName}\" to ${docx.name}"
     }
   }
@@ -836,6 +1350,13 @@ class PocketPdfViewModel(
           files = listOf(pptx),
           mimeType = "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         )
+      notificationManager?.notifyConversionComplete(
+        title = "PDF to PPT Complete",
+        message = "Converted \"${pdf.displayName}\" to ${pptx.name}.",
+        pdfId = pdf.id,
+        destination = NotificationDestinationType.FILES,
+      )
+      onMeaningfulTaskCompleted()
       "Converted \"${pdf.displayName}\" to ${pptx.name}"
     }
   }
@@ -872,6 +1393,12 @@ class PocketPdfViewModel(
     runTaskImmediate("Merging PDFs") {
       val saved = pdfRepository.mergePdfs(selected, outputName)
       _pendingViewerNav.value = PendingViewerNavigation(saved.id)
+      notificationManager?.notifyConversionComplete(
+        title = "PDF Merge Complete",
+        message = "Merged ${selected.size} PDFs into \"${saved.displayName}\" (${saved.pageCount} pages).",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       "Merged into \"${saved.displayName}\" (${saved.pageCount} pages)"
     }
   }
@@ -879,6 +1406,12 @@ class PocketPdfViewModel(
   fun splitPdf(pdf: ManagedPdfEntity, startPage: Int, endPage: Int, outputName: String) {
     runTaskImmediate("Splitting PDF") {
       val saved = pdfRepository.splitPdf(pdf, startPage, endPage, outputName)
+      notificationManager?.notifyConversionComplete(
+        title = "PDF Split Complete",
+        message = "Extracted pages $startPage–$endPage into \"${saved.displayName}\".",
+        pdfId = saved.id,
+      )
+      onMeaningfulTaskCompleted()
       "Extracted pages $startPage–$endPage into \"${saved.displayName}\""
     }
   }
@@ -903,9 +1436,19 @@ class PocketPdfViewModel(
     signatureBitmap: Bitmap,
     normX: Float = 0.72f,
     normY: Float = 0.84f,
+    widthFraction: Float = 0.28f,
+    rotationDegrees: Float = 0f,
   ) {
     runTaskImmediate("Applying signature") {
-      pdfRepository.applySignature(pdf, pageIndex, signatureBitmap, normX, normY)
+      pdfRepository.applySignature(
+        pdf = pdf,
+        pageIndex = pageIndex,
+        signatureBitmap = signatureBitmap,
+        normX = normX,
+        normY = normY,
+        widthFraction = widthFraction,
+        rotationDegrees = rotationDegrees,
+      )
       "Signature stamped onto page ${pageIndex + 1}"
     }
   }
@@ -976,6 +1519,12 @@ class PocketPdfViewModel(
     runTaskImmediate("Saving copy") {
       val copy = pdfRepository.savePdfAsCopy(pdf, newDisplayName)
       _pendingViewerNav.value = PendingViewerNavigation(copy.id)
+      notificationManager?.notifyExportComplete(
+        fileName = copy.displayName,
+        detail = "Saved copy (${copy.pageCount} pages).",
+        pdfId = copy.id,
+      )
+      onMeaningfulTaskCompleted()
       "Saved copy as \"${copy.displayName}\" (original preserved)"
     }
   }
@@ -991,6 +1540,13 @@ class PocketPdfViewModel(
           title = "OCR Text — ${pdf.displayName} (Page ${pageIndex + 1})",
           content = text,
         )
+      notificationManager?.notifyOcrComplete(
+        title = "OCR Complete",
+        summary = "Extracted text from \"${pdf.displayName}\" (Page ${pageIndex + 1}).",
+        destination = NotificationDestinationType.PDF_VIEWER,
+        pdfId = pdf.id,
+      )
+      onMeaningfulTaskCompleted()
       "Extracted text offline from page ${pageIndex + 1}"
     }
   }
@@ -1003,6 +1559,13 @@ class PocketPdfViewModel(
           title = "OCR Text — Image Scan",
           content = text,
         )
+      notificationManager?.notifyOcrComplete(
+        title = "Image OCR Complete",
+        summary = "Extracted readable text offline from your document photo.",
+        destination = NotificationDestinationType.PHOTO_OCR,
+        dedupSuffix = "img_ocr_${uri.lastPathSegment ?: "scan"}",
+      )
+      onMeaningfulTaskCompleted()
       "Extracted text offline from image"
     }
   }
@@ -1030,12 +1593,36 @@ class PocketPdfViewModel(
   }
 
   fun exportPdfToUri(pdf: ManagedPdfEntity, destinationUri: Uri) {
-    exportFileToUri(File(pdf.filePath), pdf.displayName, destinationUri)
+    exportFileToUri(File(pdf.filePath), pdf.displayName, destinationUri, pdfId = pdf.id)
   }
 
-  fun exportFileToUri(sourceFile: File, displayName: String, destinationUri: Uri) {
+  fun exportFileToUri(
+    sourceFile: File,
+    displayName: String,
+    destinationUri: Uri,
+    pdfId: Long? = null,
+    mimeType: String = "application/pdf",
+  ) {
     runTaskImmediate("Exporting $displayName") {
-      pdfEngine.copyFileToUri(sourceFile, destinationUri)
+      val saveRes = permissionsManager?.saveDocumentToUriSafely(sourceFile, destinationUri)
+      when (saveRes) {
+        is SaveUriResult.PermissionDenied -> throw SecurityException(saveRes.message)
+        is SaveUriResult.SourceMissing -> throw IllegalStateException(saveRes.message)
+        is SaveUriResult.WriteFailed -> throw IllegalStateException(saveRes.message)
+        is SaveUriResult.Success, null -> {
+          if (saveRes == null) {
+            pdfEngine.copyFileToUri(sourceFile, destinationUri)
+          }
+        }
+      }
+      notificationManager?.notifyExportComplete(
+        fileName = displayName,
+        detail = "Saved a copy to device storage.",
+        pdfId = pdfId,
+        filePath = sourceFile.absolutePath,
+        mimeType = mimeType,
+      )
+      onMeaningfulTaskCompleted()
       "Exported \"$displayName\" successfully"
     }
   }
@@ -1048,6 +1635,18 @@ class PocketPdfViewModel(
 
   suspend fun isPdfEncrypted(pdf: ManagedPdfEntity): Boolean =
     pdfEngine.isPdfEncrypted(File(pdf.filePath))
+
+  suspend fun extractSelectablePageAnalysis(
+    pdf: ManagedPdfEntity,
+    pageIndex: Int,
+  ): com.example.pdf.PdfContentTextEditor.PageInspectionResult =
+    pdfEngine.inspectPageTextSpans(File(pdf.filePath), pageIndex)
+
+  suspend fun recognizeScannedPageWords(
+    pdf: ManagedPdfEntity,
+    pageIndex: Int,
+  ): List<com.example.pdf.PdfWordBox> =
+    pdfEngine.recognizeScannedPageWords(File(pdf.filePath), pageIndex)
 
   // ===========================================================================
   // OPTIONAL BATCH WORKFLOWS (Immediate execution; Reward Center stays optional)
@@ -1075,6 +1674,13 @@ class PocketPdfViewModel(
           title = "Batch OCR Output (${selected.size} documents)",
           content = sb.toString().trim(),
         )
+      notificationManager?.notifyOcrComplete(
+        title = "Batch OCR Complete",
+        summary = "Extracted text from ${selected.size} PDF document(s).",
+        destination = NotificationDestinationType.FILES,
+        dedupSuffix = "batch_ocr_${selected.size}",
+      )
+      onMeaningfulTaskCompleted()
       "Batch OCR completed for ${selected.size} documents"
     }
   }
@@ -1094,6 +1700,13 @@ class PocketPdfViewModel(
           files = allFiles,
           mimeType = "image/png",
         )
+      notificationManager?.notifyConversionComplete(
+        title = "Batch PNG Export Complete",
+        message = "Exported ${allFiles.size} PNG pages from ${selected.size} PDF(s).",
+        destination = NotificationDestinationType.FILES,
+        dedupSuffix = "batch_png_${allFiles.size}",
+      )
+      onMeaningfulTaskCompleted()
       "Converted ${allFiles.size} pages to PNG"
     }
   }
@@ -1144,7 +1757,9 @@ class PocketPdfViewModel(
         _statusBanner.value = block().ifBlank { busyLabel }
         succeeded = true
       } catch (t: Throwable) {
-        _statusBanner.value = t.message ?: "Operation could not be completed."
+        val errMsg = t.message ?: "Operation could not be completed."
+        _statusBanner.value = errMsg
+        notificationManager?.notifyProcessingError(busyLabel, errMsg)
       } finally {
         _isBusy.value = false
         if (succeeded && isOnlineNow()) {
@@ -1168,6 +1783,9 @@ class PocketPdfViewModel(
         rewardRepository = app.rewardRepository,
         consentManager = app.consentManager,
         rewardedAdManager = app.rewardedAdManager,
+        notificationManager = app.notificationManager,
+        storageAccessManager = app.storageAccessManager,
+        permissionsManager = app.permissionsManager,
       ) as T
     }
   }

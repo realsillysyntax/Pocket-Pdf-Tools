@@ -8,14 +8,22 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-  entities = [RewardBalanceEntity::class, RewardTransactionEntity::class, ManagedPdfEntity::class],
-  version = 2,
+  entities =
+    [
+      RewardBalanceEntity::class,
+      RewardTransactionEntity::class,
+      ManagedPdfEntity::class,
+      AppNotificationEntity::class,
+    ],
+  version = 4,
   exportSchema = false,
 )
 abstract class PocketPdfDatabase : RoomDatabase() {
   abstract fun rewardDao(): RewardDao
 
   abstract fun managedPdfDao(): ManagedPdfDao
+
+  abstract fun appNotificationDao(): AppNotificationDao
 
   companion object {
     @Volatile private var instance: PocketPdfDatabase? = null
@@ -32,6 +40,57 @@ abstract class PocketPdfDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_2_3: Migration =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `app_notifications` (
+              `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+              `categoryId` TEXT NOT NULL,
+              `title` TEXT NOT NULL,
+              `message` TEXT NOT NULL,
+              `destinationType` TEXT NOT NULL,
+              `targetPdfId` INTEGER,
+              `actionLabel` TEXT,
+              `dedupKey` TEXT NOT NULL,
+              `isRead` INTEGER NOT NULL DEFAULT 0,
+              `deliveredToSystem` INTEGER NOT NULL DEFAULT 0,
+              `createdAtMs` INTEGER NOT NULL
+            )
+            """.trimIndent()
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_app_notifications_createdAtMs` ON `app_notifications` (`createdAtMs`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_app_notifications_isRead` ON `app_notifications` (`isRead`)"
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_app_notifications_dedupKey` ON `app_notifications` (`dedupKey`)"
+          )
+        }
+      }
+
+    val MIGRATION_3_4: Migration =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE `managed_pdfs` ADD COLUMN `mimeType` TEXT NOT NULL DEFAULT 'application/pdf'"
+          )
+          db.execSQL(
+            "ALTER TABLE `managed_pdfs` ADD COLUMN `documentFormat` TEXT NOT NULL DEFAULT 'PDF'"
+          )
+          db.execSQL("ALTER TABLE `managed_pdfs` ADD COLUMN `sourceUriString` TEXT")
+          db.execSQL(
+            "ALTER TABLE `managed_pdfs` ADD COLUMN `isFavorite` INTEGER NOT NULL DEFAULT 0"
+          )
+          db.execSQL(
+            "ALTER TABLE `managed_pdfs` ADD COLUMN `lastOpenedAtMs` INTEGER NOT NULL DEFAULT 0"
+          )
+        }
+      }
+
     fun getInstance(context: Context): PocketPdfDatabase {
       return instance
         ?: synchronized(this) {
@@ -41,7 +100,7 @@ abstract class PocketPdfDatabase : RoomDatabase() {
                 PocketPdfDatabase::class.java,
                 "pocket_pdf_tools.db",
               )
-              .addMigrations(MIGRATION_1_2)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
               .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
               .build()
               .also { instance = it }

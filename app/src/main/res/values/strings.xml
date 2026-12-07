@@ -2,4 +2,20 @@
     <string name="app_name">Pocket PDF Tools</string>
     <string name="privacy_policy_url" translatable="false">https://sites.google.com/view/edgar-works-pocket-pdf-tools/home</string>
     <string name="google_ads_privacy_url" translatable="false">https://policies.google.com/technologies/ads</string>
+
+    <!-- Notification Channels & Strings -->
+    <string name="notif_channel_tasks_name">PDF Tasks &amp; Conversions</string>
+    <string name="notif_channel_tasks_desc">Alerts when PDF conversions, compression, or OCR text extraction finish.</string>
+    <string name="notif_channel_exports_name">Document Exports</string>
+    <string name="notif_channel_exports_desc">Confirmations when PDFs, edited documents, or books are saved and exported.</string>
+    <string name="notif_channel_updates_name">App Updates</string>
+    <string name="notif_channel_updates_desc">Important Pocket PDF updates available or ready to install on Google Play.</string>
+    <string name="notif_channel_rewards_name">Rewards &amp; Usage</string>
+    <string name="notif_channel_rewards_desc">Credit unlocks, pass status, and usage allowance updates.</string>
+    <string name="notif_channel_reminders_name">Smart Workspace Reminders</string>
+    <string name="notif_channel_reminders_desc">Occasional helpful reminders about ready offline PDF tools.</string>
+    <string name="notif_channel_alerts_name">Important Document Alerts</string>
+    <string name="notif_channel_alerts_desc">High-priority alerts for failed tasks, missing files, or storage warnings.</string>
+    <string name="notif_center_title">Notifications</string>
+    <string name="notif_permission_title">Stay Updated on Your PDF Tasks</string>
 </resources>

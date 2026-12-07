@@ -47,7 +47,9 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -79,8 +81,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.ManagedPdfEntity
+import com.example.notifications.NotificationPermissionStatus
+import com.example.notifications.NotificationSettingGroup
+import com.example.notifications.NotificationSettingsState
 import com.example.pdf.CompressionQuality
+import com.example.storage.StorageAccessStatus
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.AppLanguage
 import com.example.ui.theme.EmeraldSuccess
@@ -108,6 +115,16 @@ fun SettingsAndLanguageDialog(
   onOpenRewardCenter: () -> Unit,
   onDismiss: () -> Unit,
   onCheckForUpdates: (() -> Unit)? = null,
+  unreadNotificationCount: Int = 0,
+  onOpenNotificationCenter: (() -> Unit)? = null,
+  notificationSettings: NotificationSettingsState? = null,
+  notificationPermissionStatus: NotificationPermissionStatus? = null,
+  onToggleNotificationSetting: (NotificationSettingGroup, Boolean) -> Unit = { _, _ -> },
+  onRequestEnableNotifications: () -> Unit = {},
+  onOpenAndroidNotificationSettings: () -> Unit = {},
+  storageAccessStatus: StorageAccessStatus? = null,
+  onRequestStorageAccess: () -> Unit = {},
+  onOpenChangelog: (() -> Unit)? = null,
 ) {
   val strings = LocalAppStrings.current
   val currentLang = LocalAppLanguage.current
@@ -260,6 +277,40 @@ fun SettingsAndLanguageDialog(
                 },
               )
             }
+            if (onOpenChangelog != null) {
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = 14.dp),
+              )
+              SettingsActionRow(
+                icon = Icons.Rounded.AutoAwesome,
+                title = "What's New & Changelog",
+                subtitle = "Version ${BuildConfig.VERSION_NAME} • Release history",
+                tag = "settings_changelog_button",
+                onClick = {
+                  onDismiss()
+                  onOpenChangelog()
+                },
+              )
+            }
+            if (onOpenNotificationCenter != null) {
+              HorizontalDivider(
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = 14.dp),
+              )
+              SettingsActionRow(
+                icon = Icons.Rounded.NotificationsActive,
+                title = "Notification Center",
+                subtitle =
+                  if (unreadNotificationCount > 0) "$unreadNotificationCount unread update${if (unreadNotificationCount == 1) "" else "s"}"
+                  else "View PDF tasks, exports, updates & rewards",
+                tag = "settings_notifications_button",
+                onClick = {
+                  onDismiss()
+                  onOpenNotificationCenter()
+                },
+              )
+            }
             HorizontalDivider(
               color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
               modifier = Modifier.padding(horizontal = 14.dp),
@@ -272,6 +323,62 @@ fun SettingsAndLanguageDialog(
               onClick = {
                 onDismiss()
                 onOpenPrivacy()
+              },
+            )
+          }
+        }
+
+        if (notificationSettings != null && notificationPermissionStatus != null) {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.NotificationsActive,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Notification Preferences",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            NotificationSettingsSection(
+              settings = notificationSettings,
+              permissionStatus = notificationPermissionStatus,
+              onToggleSetting = onToggleNotificationSetting,
+              onRequestEnablePermission = onRequestEnableNotifications,
+              onOpenAndroidSettings = onOpenAndroidNotificationSettings,
+            )
+          }
+        }
+
+        if (storageAccessStatus != null) {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.FileOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = "Storage & File Access",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            StorageAccessStatusSection(
+              status = storageAccessStatus,
+              onRequestStorageAccess = {
+                onDismiss()
+                onRequestStorageAccess()
               },
             )
           }

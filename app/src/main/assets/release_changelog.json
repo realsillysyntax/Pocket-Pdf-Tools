@@ -1,0 +1,107 @@
+{
+  "releases": [
+    {
+      "versionCode": 8,
+      "versionName": "8.0",
+      "releaseDate": "2026-12-04",
+      "headline": "All-in-One Document Workspace, Smaller Download & Faster Startup",
+      "reviewed": true,
+      "entries": [
+        {
+          "category": "NEW_FEATURES",
+          "summary": "Added multi-format viewing and editing across Word (.docx, .odt), Excel (.xlsx, .ods, .csv), PowerPoint (.pptx, .odp), Text & Web (.txt, .md, .rtf, .html), Images (.jpg, .png, .webp, .bmp), and read-only legacy Office (.doc, .xls, .ppt) files."
+        },
+        {
+          "category": "NEW_FEATURES",
+          "summary": "Added spreadsheet cell editing with live SUM, AVERAGE, MIN, MAX, COUNT, and IF formulas plus row and column controls."
+        },
+        {
+          "category": "NEW_FEATURES",
+          "summary": "Added background document conversion notifications with Open Result, Share, and View Location actions."
+        },
+        {
+          "category": "IMPROVEMENTS",
+          "summary": "Upgraded file import, folder connection, and non-overwriting Save As Copy workflows using Android Storage Access Framework and Photo Picker."
+        },
+        {
+          "category": "IMPROVEMENTS",
+          "summary": "Added Recent Documents quick access, format badges, favorites, and file-type sorting in Home and Files."
+        },
+        {
+          "category": "IMPROVEMENTS",
+          "summary": "Replaced generic update notices with version-specific release notes and change categories."
+        },
+        {
+          "category": "PERFORMANCE_OPTIMIZATIONS",
+          "summary": "Enabled release R8 shrinking, Android App Bundle ABI/density/language splits, WebP asset compression, and removal of unused crypto tables to reduce download and installed footprint."
+        },
+        {
+          "category": "PERFORMANCE_OPTIMIZATIONS",
+          "summary": "Added device-tier image cache budgets and low-memory trimming to keep scrolling and editing smooth on older Android devices."
+        },
+        {
+          "category": "BUG_FIXES",
+          "summary": "Fixed PDF text editing font and color matching and removed unintended text background highlighting."
+        },
+        {
+          "category": "BUG_FIXES",
+          "summary": "Fixed compound spreadsheet formula evaluation when combining multiple functions in a single cell."
+        },
+        {
+          "category": "BUG_FIXES",
+          "summary": "Fixed pinch-to-zoom focus, vertical PDF page sizing, and internal FileProvider paths for notification sharing."
+        },
+        {
+          "category": "UI_UX_ENHANCEMENTS",
+          "summary": "Added format-specific document toolbars for paragraph styling, Find & Replace, Undo/Redo, and slide navigation."
+        },
+        {
+          "category": "SECURITY_STABILITY",
+          "summary": "Removed legacy broad storage permissions in favor of scoped user-approved URIs and atomic ZIP-preserving document saves."
+        }
+      ]
+    },
+    {
+      "versionCode": 7,
+      "versionName": "7.0",
+      "releaseDate": "2026-11-18",
+      "headline": "Intelligent PDF Editing, Font Detection & Photo OCR Upgrade",
+      "reviewed": true,
+      "entries": [
+        {
+          "category": "NEW_FEATURES",
+          "summary": "Added PDF typography inspection to detect font family, size, weight, color, alignment, and line spacing before editing."
+        },
+        {
+          "category": "IMPROVEMENTS",
+          "summary": "Upgraded Photo-to-Text OCR editor with real editable paragraphs, Undo/Redo, language selection, and TXT or PDF export."
+        },
+        {
+          "category": "UI_UX_ENHANCEMENTS",
+          "summary": "Added real-time PDF analysis progress feedback when opening documents for text editing."
+        }
+      ]
+    },
+    {
+      "versionCode": 6,
+      "versionName": "6.0",
+      "releaseDate": "2026-10-29",
+      "headline": "Book Maker Studio, AI Smart Signature & Google Play Updates",
+      "reviewed": true,
+      "entries": [
+        {
+          "category": "NEW_FEATURES",
+          "summary": "Introduced Book Maker Studio for compiling multi-page scanned and written chapters into formatted PDFs."
+        },
+        {
+          "category": "NEW_FEATURES",
+          "summary": "Added Google Play In-App Updates integration with Flexible background downloads and Notification Center alerts."
+        },
+        {
+          "category": "UI_UX_ENHANCEMENTS",
+          "summary": "Refined theme studio palettes including Botanical Press and Sumi Ink with responsive tablet layouts."
+        }
+      ]
+    }
+  ]
+}

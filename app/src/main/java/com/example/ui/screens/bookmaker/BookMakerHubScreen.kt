@@ -143,23 +143,11 @@ fun BookMakerHubScreen(
           }
           BookMakerHeroArtBadge(animate = true, modifier = Modifier.size(44.dp))
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Text(
-                text = "Book Maker",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.CenterVertically),
-              )
-              PocketStatusPill(
-                text = "Studio",
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.align(Alignment.CenterVertically),
-              )
-            }
+            Text(
+              text = "Book Maker",
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+            )
             Text(
               text = "Write from scratch or scan pages into a designed PDF book",
               style = MaterialTheme.typography.bodySmall,
@@ -528,7 +516,7 @@ fun BookMakerHubScreen(
             }
 
             Text(
-              text = "Safe JSON themes use bookmaker_theme_v1 color/pattern keys with no scripts. Imported fonts are validated locally before use.",
+              text = "Imported JSON themes and custom fonts are validated locally before use.",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import com.example.BuildConfig
+import com.example.notifications.SmartNotificationManager
 import com.google.android.play.core.appupdate.AppUpdateInfo
 import com.google.android.play.core.appupdate.AppUpdateManager
 import com.google.android.play.core.appupdate.AppUpdateManagerFactory
@@ -31,6 +32,7 @@ sealed interface InAppUpdateUiState {
     val totalBytes: Long,
     val stalenessDays: Int?,
     val whatsNewHighlights: List<String>,
+    val releaseNotes: ReleaseNotesEntry? = null,
   ) : InAppUpdateUiState
 
   data class Downloading(
@@ -124,6 +126,7 @@ class PlayInAppUpdateManager(
   context: Context,
   private val appUpdateManager: AppUpdateManager =
     AppUpdateManagerFactory.create(context.applicationContext),
+  private val notificationManager: SmartNotificationManager? = null,
 ) {
 
   private val appContext = context.applicationContext
@@ -151,6 +154,7 @@ class PlayInAppUpdateManager(
       }
       InstallStatus.DOWNLOADED -> {
         _uiState.value = InAppUpdateUiState.DownloadedReadyToInstall(activeVersionCode)
+        notificationManager?.notifyAppUpdateDownloaded(activeVersionCode)
       }
       InstallStatus.CANCELED -> {
         unregisterListenerIfNeeded()
@@ -257,6 +261,7 @@ class PlayInAppUpdateManager(
 
     if (info.installStatus() == InstallStatus.DOWNLOADED) {
       _uiState.value = InAppUpdateUiState.DownloadedReadyToInstall(info.availableVersionCode())
+      notificationManager?.notifyAppUpdateDownloaded(info.availableVersionCode())
       return
     }
 
@@ -308,6 +313,11 @@ class PlayInAppUpdateManager(
     }
 
     activeUpdateType = selectedType
+    val (releaseNotes, whatsNewBullets) =
+      ReleaseChangelogRepository.highlightsForPlayUpdate(
+        context = appContext,
+        availableVersionCode = info.availableVersionCode(),
+      )
     _uiState.value =
       InAppUpdateUiState.Available(
         availableVersionCode = info.availableVersionCode(),
@@ -316,8 +326,14 @@ class PlayInAppUpdateManager(
         isMandatory = isMandatory,
         totalBytes = info.totalBytesToDownload(),
         stalenessDays = info.clientVersionStalenessDays(),
-        whatsNewHighlights = InAppUpdatePolicy.defaultWhatsNewNotes(),
+        whatsNewHighlights = whatsNewBullets,
+        releaseNotes = releaseNotes,
       )
+    notificationManager?.notifyAppUpdateAvailable(
+      versionCode = info.availableVersionCode(),
+      isMandatory = isMandatory,
+      versionSummary = releaseNotes?.headline,
+    )
   }
 
   /**

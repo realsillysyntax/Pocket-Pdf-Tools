@@ -22,9 +22,13 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.ManagedPdfEntity
+import com.example.document.DocumentFamily
+import com.example.document.DocumentFormat
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.PocketBounceIconButton
 import com.example.ui.theme.PocketMotionSpecs
@@ -63,6 +69,7 @@ enum class PdfSortOrder {
   OLDEST,
   NAME_ASC,
   SIZE_DESC,
+  TYPE_ASC,
 }
 
 fun sortPdfList(pdfs: List<ManagedPdfEntity>, sortOrder: PdfSortOrder): List<ManagedPdfEntity> =
@@ -71,6 +78,11 @@ fun sortPdfList(pdfs: List<ManagedPdfEntity>, sortOrder: PdfSortOrder): List<Man
     PdfSortOrder.OLDEST -> pdfs.sortedBy { it.modifiedAtMs }
     PdfSortOrder.NAME_ASC -> pdfs.sortedBy { it.displayName.lowercase() }
     PdfSortOrder.SIZE_DESC -> pdfs.sortedByDescending { it.fileSizeBytes }
+    PdfSortOrder.TYPE_ASC ->
+      pdfs.sortedWith(
+        compareBy<ManagedPdfEntity> { DocumentFormat.fromManagedEntity(it).shortBadge }
+          .thenBy { it.displayName.lowercase() }
+      )
   }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -87,14 +99,20 @@ fun PdfDocumentRowCard(
   onExport: (ManagedPdfEntity) -> Unit,
   onDelete: (ManagedPdfEntity) -> Unit,
   modifier: Modifier = Modifier,
+  onToggleFavorite: ((ManagedPdfEntity) -> Unit)? = null,
+  onConvertToPdf: ((ManagedPdfEntity) -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val strings = LocalAppStrings.current
   var menuExpanded by remember { mutableStateOf(false) }
+  val docFormat = remember(pdf.id, pdf.documentFormat, pdf.filePath, pdf.mimeType) {
+    DocumentFormat.fromManagedEntity(pdf)
+  }
+  val fileExists = remember(pdf.filePath, pdf.modifiedAtMs) { File(pdf.filePath).exists() }
 
   val isLocked by
-    produceState(initialValue = false, pdf.id, pdf.modifiedAtMs) {
-      value = checkEncrypted(pdf)
+    produceState(initialValue = false, pdf.id, pdf.modifiedAtMs, docFormat) {
+      value = if (docFormat.isPdf) checkEncrypted(pdf) else false
     }
 
   val formattedDate =
@@ -105,6 +123,18 @@ fun PdfDocumentRowCard(
     remember(pdf.fileSizeBytes) {
       val kb = (pdf.fileSizeBytes / 1024L).coerceAtLeast(1L)
       if (kb >= 1024L) String.format(Locale.US, "%.1f MB", kb / 1024f) else "$kb KB"
+    }
+  val unitBadgeText =
+    remember(docFormat, pdf.pageCount) {
+      when {
+        docFormat.isPdf -> "${pdf.pageCount} pg"
+        docFormat.family == DocumentFamily.PRESENTATION || docFormat == DocumentFormat.ODP ->
+          "${pdf.pageCount} slide${if (pdf.pageCount == 1) "" else "s"}"
+        docFormat.family == DocumentFamily.SPREADSHEET || docFormat == DocumentFormat.ODS ->
+          "${pdf.pageCount} sheet${if (pdf.pageCount == 1) "" else "s"}"
+        docFormat.isImage -> "Image"
+        else -> "${pdf.pageCount} pg"
+      }
     }
 
   val reducedMotion = rememberPrefersReducedMotion()
@@ -134,7 +164,7 @@ fun PdfDocumentRowCard(
 
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-          text = pdf.displayName.removeSuffix(".pdf"),
+          text = if (docFormat.isPdf) pdf.displayName.removeSuffix(".pdf") else pdf.displayName,
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
@@ -144,8 +174,16 @@ fun PdfDocumentRowCard(
           verticalArrangement = Arrangement.spacedBy(4.dp),
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+          if (!docFormat.isPdf) {
+            PocketStatusPill(
+              text = docFormat.shortBadge,
+              containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.align(Alignment.CenterVertically),
+            )
+          }
           PocketStatusPill(
-            text = "${pdf.pageCount} pg",
+            text = unitBadgeText,
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.CenterVertically),
@@ -156,6 +194,15 @@ fun PdfDocumentRowCard(
               icon = Icons.Rounded.Lock,
               containerColor = MaterialTheme.colorScheme.secondaryContainer,
               contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.align(Alignment.CenterVertically),
+            )
+          }
+          if (!fileExists) {
+            PocketStatusPill(
+              text = "Missing",
+              icon = Icons.Rounded.WarningAmber,
+              containerColor = MaterialTheme.colorScheme.errorContainer,
+              contentColor = MaterialTheme.colorScheme.onErrorContainer,
               modifier = Modifier.align(Alignment.CenterVertically),
             )
           }
@@ -185,108 +232,145 @@ fun PdfDocumentRowCard(
             modifier = Modifier.testTag("pdf_select_checkbox_${pdf.id}"),
           )
         } else {
-          Box {
-            PocketBounceIconButton(
-              onClick = { menuExpanded = true },
-              modifier = Modifier.size(48.dp).testTag("pdf_menu_${pdf.id}"),
-            ) {
-              Icon(
-                Icons.Rounded.MoreVert,
-                contentDescription = "More actions for ${pdf.displayName}",
-              )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onToggleFavorite != null) {
+              PocketBounceIconButton(
+                onClick = { onToggleFavorite(pdf) },
+                modifier = Modifier.size(48.dp).testTag("pdf_favorite_${pdf.id}"),
+              ) {
+                Icon(
+                  imageVector = if (pdf.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                  contentDescription = if (pdf.isFavorite) "Remove favorite" else "Add favorite",
+                  tint =
+                    if (pdf.isFavorite) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-              DropdownMenuItem(
-                text = { Text("View PDF") },
-                leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  onClick()
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(strings.editPdf) },
-                leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  onRunToolForPdf(PdfToolAction.EDIT_PDF, pdf)
-                },
-              )
-              HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-              DropdownMenuItem(
-                text = { Text(strings.compress) },
-                leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  onRunToolForPdf(PdfToolAction.COMPRESS, pdf)
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(if (isLocked) strings.unlockPdf else strings.lockPdf) },
-                leadingIcon = {
-                  Icon(
-                    if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                    contentDescription = null,
+            Box {
+              PocketBounceIconButton(
+                onClick = { menuExpanded = true },
+                modifier = Modifier.size(48.dp).testTag("pdf_menu_${pdf.id}"),
+              ) {
+                Icon(
+                  Icons.Rounded.MoreVert,
+                  contentDescription = "More actions for ${pdf.displayName}",
+                )
+              }
+              DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                if (docFormat.isPdf) {
+                  DropdownMenuItem(
+                    text = { Text("View PDF") },
+                    leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onClick()
+                    },
                   )
-                },
-                onClick = {
-                  menuExpanded = false
-                  onRunToolForPdf(
-                    if (isLocked) PdfToolAction.UNLOCK_PDF else PdfToolAction.LOCK_PDF,
-                    pdf,
+                  DropdownMenuItem(
+                    text = { Text(strings.editPdf) },
+                    leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onRunToolForPdf(PdfToolAction.EDIT_PDF, pdf)
+                    },
                   )
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(strings.printPdf) },
-                leadingIcon = { Icon(Icons.Rounded.Print, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  onRunToolForPdf(PdfToolAction.PRINT_PDF, pdf)
-                },
-              )
-              HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-              DropdownMenuItem(
-                text = { Text(strings.rename) },
-                leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  onRename(pdf)
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(strings.exportCopy) },
-                leadingIcon = { Icon(Icons.Rounded.SaveAlt, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  onExport(pdf)
-                },
-              )
-              DropdownMenuItem(
-                text = { Text(strings.share) },
-                leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
-                onClick = {
-                  menuExpanded = false
-                  sharePdfFile(context, pdf)
-                },
-              )
-              HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
-              DropdownMenuItem(
-                text = {
-                  Text(strings.delete, color = MaterialTheme.colorScheme.error)
-                },
-                leadingIcon = {
-                  Icon(
-                    Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                  HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                  DropdownMenuItem(
+                    text = { Text(strings.compress) },
+                    leadingIcon = { Icon(Icons.Rounded.Compress, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onRunToolForPdf(PdfToolAction.COMPRESS, pdf)
+                    },
                   )
-                },
-                onClick = {
-                  menuExpanded = false
-                  onDelete(pdf)
-                },
-              )
+                  DropdownMenuItem(
+                    text = { Text(if (isLocked) strings.unlockPdf else strings.lockPdf) },
+                    leadingIcon = {
+                      Icon(
+                        if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                        contentDescription = null,
+                      )
+                    },
+                    onClick = {
+                      menuExpanded = false
+                      onRunToolForPdf(
+                        if (isLocked) PdfToolAction.UNLOCK_PDF else PdfToolAction.LOCK_PDF,
+                        pdf,
+                      )
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text(strings.printPdf) },
+                    leadingIcon = { Icon(Icons.Rounded.Print, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onRunToolForPdf(PdfToolAction.PRINT_PDF, pdf)
+                    },
+                  )
+                } else {
+                  DropdownMenuItem(
+                    text = { Text("Open Document") },
+                    leadingIcon = { Icon(Icons.Rounded.FileOpen, contentDescription = null) },
+                    onClick = {
+                      menuExpanded = false
+                      onClick()
+                    },
+                  )
+                  if (docFormat.supportsPdfConversion && onConvertToPdf != null) {
+                    DropdownMenuItem(
+                      text = { Text("Convert to PDF") },
+                      leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null) },
+                      onClick = {
+                        menuExpanded = false
+                        onConvertToPdf(pdf)
+                      },
+                    )
+                  }
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                DropdownMenuItem(
+                  text = { Text(strings.rename) },
+                  leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                  onClick = {
+                    menuExpanded = false
+                    onRename(pdf)
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text(strings.exportCopy) },
+                  leadingIcon = { Icon(Icons.Rounded.SaveAlt, contentDescription = null) },
+                  onClick = {
+                    menuExpanded = false
+                    onExport(pdf)
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text(strings.share) },
+                  leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                  onClick = {
+                    menuExpanded = false
+                    sharePdfFile(context, pdf)
+                  },
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                DropdownMenuItem(
+                  text = {
+                    Text(strings.delete, color = MaterialTheme.colorScheme.error)
+                  },
+                  leadingIcon = {
+                    Icon(
+                      Icons.Rounded.DeleteOutline,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.error,
+                    )
+                  },
+                  onClick = {
+                    menuExpanded = false
+                    onDelete(pdf)
+                  },
+                )
+              }
             }
           }
         }
@@ -299,9 +383,12 @@ fun sharePdfFile(context: Context, pdf: ManagedPdfEntity) {
   val file = File(pdf.filePath)
   if (!file.exists()) return
   val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+  val shareMime =
+    pdf.mimeType.ifBlank { DocumentFormat.fromManagedEntity(pdf).primaryMimeType }
+      .ifBlank { "application/pdf" }
   val shareIntent =
     Intent(Intent.ACTION_SEND).apply {
-      type = "application/pdf"
+      type = shareMime
       putExtra(Intent.EXTRA_STREAM, uri)
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }

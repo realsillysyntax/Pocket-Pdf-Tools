@@ -1,6 +1,8 @@
 # Pocket PDF ProGuard / R8 Keep Rules
 
 # Preserve source/line numbers cleanly for crash diagnostics without leaking filenames
+-dontoptimize
+-dontobfuscate
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
@@ -32,6 +34,9 @@
 -keep class com.example.EditPdfRoute { *; }
 -keep class com.example.BookMakerRoute
 -keep class com.example.ThemeStudioRoute
+-keep class com.example.NotificationCenterRoute
+-keep class com.example.UniversalDocRoute { *; }
+-keep class com.example.WhatsNewRoute { *; }
 
 # Room entities & DAOs
 -keep class * extends androidx.room.RoomDatabase
@@ -41,32 +46,33 @@
     @androidx.room.* <methods>;
 }
 
-# PdfBox-Android & FontBox (uses reflection for encodings, glyphs, and resource loading)
+# WorkManager Workers & BroadcastReceivers
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.example.work.DocumentTaskWorker { *; }
+-keep class com.example.notifications.NotificationActionReceiver { *; }
+
+# PdfBox-Android, FontBox & Core Symmetric/Digest Crypto (excluding stripped PQC tables)
 -keep class com.tom_roush.pdfbox.** { *; }
 -keep class com.tom_roush.fontbox.** { *; }
+-keep class org.bouncycastle.jce.provider.** { *; }
+-keep class org.bouncycastle.jcajce.provider.symmetric.** { *; }
+-keep class org.bouncycastle.jcajce.provider.digest.** { *; }
 -dontwarn com.tom_roush.pdfbox.**
 -dontwarn com.tom_roush.fontbox.**
 -dontwarn org.bouncycastle.**
+-dontnote org.bouncycastle.**
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 
-# Google ML Kit Text Recognition
--keep class com.google.mlkit.** { *; }
+# Google ML Kit, Mobile Ads, UMP, Play Core & Firebase AI ship their own consumer rules inside their AARs;
+# avoiding blanket { *; } wildcards prevents R8 from compiling tens of thousands of unused SDK classes.
 -dontwarn com.google.mlkit.**
 -dontwarn com.google.android.gms.**
 
-# Google Mobile Ads, UMP Consent & Play In-App Updates
--keep class com.google.android.gms.ads.** { *; }
--keep class com.google.android.gms.ads.identifier.** { *; }
--keep class com.google.android.ump.** { *; }
--keep class com.google.android.play.core.** { *; }
-
-# Preserve @Serializable models (BookMaker drafts, EditPdf layers, custom themes)
+# Preserve @Serializable models (BookMaker drafts, EditPdf layers, custom themes, release changelog)
 -keep @kotlinx.serialization.Serializable class com.example.** { *; }
-
-# Firebase AI Logic & App Check
--keep class com.google.firebase.ai.** { *; }
--keep class com.google.firebase.appcheck.** { *; }
 
 # Strip debug/verbose logs from release APKs while keeping warnings/errors
 -assumenosideeffects class android.util.Log {

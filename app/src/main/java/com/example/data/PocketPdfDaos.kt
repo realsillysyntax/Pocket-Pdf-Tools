@@ -132,6 +132,55 @@ interface ManagedPdfDao {
   @Update
   suspend fun updatePdf(pdf: ManagedPdfEntity)
 
+  @Query("UPDATE managed_pdfs SET isFavorite = :isFavorite WHERE id = :id")
+  suspend fun setFavorite(id: Long, isFavorite: Boolean)
+
+  @Query("UPDATE managed_pdfs SET lastOpenedAtMs = :openedAtMs WHERE id = :id")
+  suspend fun touchLastOpened(id: Long, openedAtMs: Long)
+
   @Query("DELETE FROM managed_pdfs WHERE id = :id")
   suspend fun deletePdfById(id: Long)
+}
+
+@Dao
+interface AppNotificationDao {
+  @Query("SELECT * FROM app_notifications ORDER BY createdAtMs DESC, id DESC")
+  fun observeAll(): Flow<List<AppNotificationEntity>>
+
+  @Query("SELECT COUNT(*) FROM app_notifications WHERE isRead = 0")
+  fun observeUnreadCount(): Flow<Int>
+
+  @Query("SELECT * FROM app_notifications WHERE id = :id")
+  suspend fun getById(id: Long): AppNotificationEntity?
+
+  @Query("SELECT * FROM app_notifications WHERE dedupKey = :dedupKey ORDER BY createdAtMs DESC LIMIT 1")
+  suspend fun getLatestByDedupKey(dedupKey: String): AppNotificationEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insert(notification: AppNotificationEntity): Long
+
+  @Query("UPDATE app_notifications SET deliveredToSystem = :delivered WHERE id = :id")
+  suspend fun markDeliveredToSystem(id: Long, delivered: Boolean = true)
+
+  @Query("UPDATE app_notifications SET isRead = 1 WHERE id = :id")
+  suspend fun markAsRead(id: Long)
+
+  @Query("UPDATE app_notifications SET isRead = 1 WHERE isRead = 0")
+  suspend fun markAllAsRead()
+
+  @Query("DELETE FROM app_notifications WHERE id = :id")
+  suspend fun deleteById(id: Long)
+
+  @Query("DELETE FROM app_notifications")
+  suspend fun clearAll()
+
+  @Query(
+    """
+    DELETE FROM app_notifications
+    WHERE id NOT IN (
+      SELECT id FROM app_notifications ORDER BY createdAtMs DESC, id DESC LIMIT :keepCount
+    )
+    """
+  )
+  suspend fun pruneOld(keepCount: Int = 150)
 }

@@ -43,16 +43,25 @@ import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RotateLeft
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -95,6 +104,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pdf.AiFontMatchSuggestion
@@ -102,7 +113,11 @@ import com.example.pdf.AiSignatureEngine
 import com.example.pdf.DocumentSignatureAnalysis
 import com.example.pdf.EditorFontFamily
 import com.example.pdf.EditorTextAlignment
+import com.example.pdf.FontMatchQuality
+import com.example.pdf.ImportedCustomFont
 import com.example.pdf.PdfEditLayer
+import com.example.pdf.PdfTextEditAction
+import com.example.pdf.PdfTextEditOp
 import com.example.pdf.PdfTextSpanElement
 import com.example.pdf.TypedSignatureStyle
 import com.example.pdf.resolveComposeFontFamily
@@ -120,59 +135,167 @@ import kotlinx.coroutines.launch
 @Composable
 fun SelectedLayerInspectorStrip(
   layer: PdfEditLayer,
+  importedFonts: List<ImportedCustomFont> = emptyList(),
   onEditText: (PdfEditLayer.TextLayer) -> Unit,
   onUpdateLayer: (PdfEditLayer) -> Unit,
+  onOpenFontPicker: () -> Unit = {},
+  onCopyTextLayer: () -> Unit = {},
+  onCutTextLayer: () -> Unit = {},
+  onUnlockSignature: (String) -> Unit = {},
+  onCropImage: (PdfEditLayer.ImageLayer) -> Unit = {},
   onDelete: () -> Unit,
   onClearSelection: () -> Unit,
 ) {
+  val textSwatches =
+    remember {
+      listOf(
+        Color(0xFF111827).toArgb(),
+        Color(0xFF1E3A8A).toArgb(),
+        Color(0xFFD61F26).toArgb(),
+        Color(0xFF15803D).toArgb(),
+        Color(0xFF6B21A8).toArgb(),
+      )
+    }
+
   SketchCard(
     seed = 91,
     modifier =
       Modifier.fillMaxWidth()
-        .padding(horizontal = 8.dp, vertical = 2.dp)
+        .padding(horizontal = 6.dp, vertical = 2.dp)
         .animateContentSize()
         .testTag("selected_layer_inspector"),
     containerColor = MaterialTheme.colorScheme.surface,
   ) {
     Row(
-      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+      modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
       when (layer) {
         is PdfEditLayer.TextLayer -> {
+          val importedFontLabel =
+            importedFonts.firstOrNull { it.id == layer.importedFontId }?.displayName
           PocketTonalActionButton(
             onClick = { onEditText(layer) },
-            text = "Edit Text & AI Font",
+            text = "Edit Text",
             idleIcon = Icons.Rounded.Edit,
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             modifier = Modifier.testTag("selected_text_edit_button"),
           )
+          FilterChip(
+            selected = false,
+            onClick = {
+              val all = EditorFontFamily.entries
+              val next = all[(all.indexOf(layer.fontFamily) + 1) % all.size]
+              onUpdateLayer(layer.copy(fontFamily = next, importedFontId = null))
+            },
+            label = {
+              Text(
+                text = importedFontLabel ?: layer.fontFamily.label.substringBefore(" "),
+                maxLines = 1,
+              )
+            },
+            modifier = Modifier.testTag("selected_text_font_cycle"),
+          )
           PocketBounceIconButton(
             onClick = {
-              onUpdateLayer(layer.copy(widthFraction = (layer.widthFraction - 0.06f).coerceAtLeast(0.14f)))
+              onUpdateLayer(layer.copy(fontSizeSp = (layer.fontSizeSp - 2f).coerceAtLeast(9f)))
             },
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(48.dp).testTag("selected_text_size_down"),
           ) {
-            Icon(Icons.Rounded.Remove, contentDescription = "Narrower")
+            Icon(Icons.Rounded.Remove, contentDescription = "Smaller text size")
+          }
+          Text(
+            text = "${layer.fontSizeSp.toInt()}sp",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+          )
+          PocketBounceIconButton(
+            onClick = {
+              onUpdateLayer(layer.copy(fontSizeSp = (layer.fontSizeSp + 2f).coerceAtMost(44f)))
+            },
+            modifier = Modifier.size(48.dp).testTag("selected_text_size_up"),
+          ) {
+            Icon(Icons.Rounded.Add, contentDescription = "Larger text size")
           }
           PocketBounceIconButton(
             onClick = {
-              onUpdateLayer(layer.copy(widthFraction = (layer.widthFraction + 0.06f).coerceAtMost(0.94f)))
+              val idx = textSwatches.indexOf(layer.colorArgb)
+              val nextColor = textSwatches[(idx + 1) % textSwatches.size]
+              onUpdateLayer(layer.copy(colorArgb = nextColor))
             },
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(48.dp).testTag("selected_text_color_cycle"),
           ) {
-            Icon(Icons.Rounded.Add, contentDescription = "Wider")
+            Box(
+              modifier =
+                Modifier.size(22.dp)
+                  .clip(CircleShape)
+                  .background(Color(layer.colorArgb))
+                  .border(1.5.dp, MaterialTheme.colorScheme.outline, CircleShape)
+            )
           }
           PocketBounceIconButton(
-            onClick = { onUpdateLayer(layer.copy(rotationDegrees = (layer.rotationDegrees + 15f) % 360f)) },
-            modifier = Modifier.size(48.dp),
+            onClick = {
+              val all = EditorTextAlignment.entries
+              val next = all[(all.indexOf(layer.alignment) + 1) % all.size]
+              onUpdateLayer(layer.copy(alignment = next))
+            },
+            modifier = Modifier.size(48.dp).testTag("selected_text_align_cycle"),
           ) {
-            Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate")
+            val alignIcon =
+              when (layer.alignment) {
+                EditorTextAlignment.LEFT -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+                EditorTextAlignment.CENTER -> Icons.Rounded.FormatAlignCenter
+                EditorTextAlignment.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight
+              }
+            Icon(alignIcon, contentDescription = "Cycle text alignment")
+          }
+          PocketBounceIconButton(
+            onClick = onOpenFontPicker,
+            modifier = Modifier.size(48.dp).testTag("selected_text_font_picker_button"),
+          ) {
+            Icon(Icons.Rounded.FontDownload, contentDescription = "Open font library")
+          }
+          FilterChip(
+            selected = layer.isBold,
+            onClick = { onUpdateLayer(layer.copy(isBold = !layer.isBold)) },
+            label = { Icon(Icons.Rounded.FormatBold, contentDescription = "Bold") },
+            modifier = Modifier.testTag("selected_text_bold"),
+          )
+          FilterChip(
+            selected = layer.isItalic,
+            onClick = { onUpdateLayer(layer.copy(isItalic = !layer.isItalic)) },
+            label = { Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic") },
+            modifier = Modifier.testTag("selected_text_italic"),
+          )
+          FilterChip(
+            selected = layer.isUnderline,
+            onClick = { onUpdateLayer(layer.copy(isUnderline = !layer.isUnderline)) },
+            label = { Icon(Icons.Rounded.FormatUnderlined, contentDescription = "Underline") },
+            modifier = Modifier.testTag("selected_text_underline"),
+          )
+          PocketBounceIconButton(
+            onClick = onCopyTextLayer,
+            modifier = Modifier.size(48.dp).testTag("selected_text_copy"),
+          ) {
+            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy text")
+          }
+          PocketBounceIconButton(
+            onClick = onCutTextLayer,
+            modifier = Modifier.size(48.dp).testTag("selected_text_cut"),
+          ) {
+            Icon(Icons.Rounded.ContentCut, contentDescription = "Cut text")
           }
         }
         is PdfEditLayer.ImageLayer -> {
           Text("Image", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+          PocketTonalActionButton(
+            onClick = { onCropImage(layer) },
+            text = "Crop",
+            idleIcon = Icons.Rounded.Crop,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("selected_image_crop_button"),
+          )
           PocketBounceIconButton(
             onClick = {
               onUpdateLayer(layer.copy(widthFraction = (layer.widthFraction - 0.06f).coerceAtLeast(0.10f)))
@@ -212,6 +335,15 @@ fun SelectedLayerInspectorStrip(
         }
         is PdfEditLayer.SignatureLayer -> {
           Text("Signature", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+          if (layer.isConfirmed) {
+            PocketTonalActionButton(
+              onClick = { onUnlockSignature(layer.id) },
+              text = "Reposition",
+              idleIcon = Icons.Rounded.Edit,
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+              modifier = Modifier.testTag("selected_signature_reposition_button"),
+            )
+          }
           PocketBounceIconButton(
             onClick = {
               onUpdateLayer(layer.copy(widthFraction = (layer.widthFraction - 0.05f).coerceAtLeast(0.12f)))
@@ -245,9 +377,25 @@ fun SelectedLayerInspectorStrip(
         }
         is PdfEditLayer.ShapeLayer -> {
           Text(layer.shapeType.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+          listOf(1.8f to "Thin", 3.0f to "Med", 5.0f to "Bold").forEach { (w, lbl) ->
+            FilterChip(
+              selected = kotlin.math.abs(layer.strokeWidthPt - w) < 0.6f,
+              onClick = { onUpdateLayer(layer.copy(strokeWidthPt = w)) },
+              label = { Text(lbl) },
+            )
+          }
         }
         is PdfEditLayer.MarkupLayer -> {
           Text(layer.markupType.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+          if (layer.markupType != com.example.pdf.TextMarkupType.HIGHLIGHT) {
+            listOf(1.8f to "Thin", 3.2f to "Med", 5.5f to "Thick").forEach { (w, lbl) ->
+              FilterChip(
+                selected = kotlin.math.abs(layer.strokeWidthPt - w) < 0.6f,
+                onClick = { onUpdateLayer(layer.copy(strokeWidthPt = w)) },
+                label = { Text(lbl) },
+              )
+            }
+          }
         }
         is PdfEditLayer.DoodleLayer -> {
           Text("Freehand Ink", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -260,9 +408,130 @@ fun SelectedLayerInspectorStrip(
       ) {
         Icon(Icons.Rounded.Delete, contentDescription = "Remove layer", tint = MaterialTheme.colorScheme.error)
       }
-      TextButton(onClick = onClearSelection) { Text("Done") }
+      TextButton(
+        onClick = onClearSelection,
+        modifier = Modifier.testTag("selected_layer_done_button"),
+      ) {
+        Text("Done")
+      }
     }
   }
+}
+
+@Composable
+fun ImageCropDialog(
+  layer: PdfEditLayer.ImageLayer,
+  onConfirmCrop: (leftFrac: Float, topFrac: Float, rightFrac: Float, bottomFrac: Float) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val previewBitmap = remember(layer.cachedImagePath) { BitmapFactory.decodeFile(layer.cachedImagePath) }
+  var leftTrim by remember(layer.id) { mutableFloatStateOf(0f) }
+  var rightTrim by remember(layer.id) { mutableFloatStateOf(0f) }
+  var topTrim by remember(layer.id) { mutableFloatStateOf(0f) }
+  var bottomTrim by remember(layer.id) { mutableFloatStateOf(0f) }
+
+  val leftFrac = leftTrim.coerceIn(0f, 0.42f)
+  val rightFrac = (1f - rightTrim).coerceIn(leftFrac + 0.15f, 1f)
+  val topFrac = topTrim.coerceIn(0f, 0.42f)
+  val bottomFrac = (1f - bottomTrim).coerceIn(topFrac + 0.15f, 1f)
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    modifier = Modifier.testTag("image_crop_dialog"),
+    title = { Text("Crop Image", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (previewBitmap != null) {
+          val aspect = previewBitmap.width.toFloat() / previewBitmap.height.coerceAtLeast(1)
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .height(170.dp)
+                .background(Color(0xFF0F172A), RoundedCornerShape(10.dp))
+                .padding(8.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+              Image(
+                bitmap = previewBitmap.asImageBitmap(),
+                contentDescription = "Crop preview",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+              )
+              Canvas(modifier = Modifier.fillMaxSize()) {
+                val cl = leftFrac * size.width
+                val ct = topFrac * size.height
+                val cw = ((rightFrac - leftFrac) * size.width).coerceAtLeast(8f)
+                val ch = ((bottomFrac - topFrac) * size.height).coerceAtLeast(8f)
+                drawRect(
+                  color = Color(0xFF38BDF8),
+                  topLeft = Offset(cl, ct),
+                  size = androidx.compose.ui.geometry.Size(cw, ch),
+                  style = Stroke(width = 2.dp.toPx()),
+                )
+              }
+            }
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            FilterChip(
+              selected = leftTrim == 0f && rightTrim == 0f && topTrim == 0f && bottomTrim == 0f,
+              onClick = {
+                leftTrim = 0f; rightTrim = 0f; topTrim = 0f; bottomTrim = 0f
+              },
+              label = { Text("Original") },
+            )
+            FilterChip(
+              selected = false,
+              onClick = {
+                if (aspect > 1.05f) {
+                  val targetW = 1f / aspect
+                  val trim = ((1f - targetW) * 0.5f).coerceIn(0f, 0.4f)
+                  leftTrim = trim; rightTrim = trim; topTrim = 0f; bottomTrim = 0f
+                } else {
+                  val targetH = aspect
+                  val trim = ((1f - targetH) * 0.5f).coerceIn(0f, 0.4f)
+                  leftTrim = 0f; rightTrim = 0f; topTrim = trim; bottomTrim = trim
+                }
+              },
+              label = { Text("1:1 Square") },
+            )
+            FilterChip(
+              selected = false,
+              onClick = {
+                leftTrim = 0.08f; rightTrim = 0.08f; topTrim = 0.08f; bottomTrim = 0.08f
+              },
+              label = { Text("Trim Edges") },
+            )
+          }
+        }
+
+        Text("Left Crop: ${(leftFrac * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+        Slider(value = leftTrim, onValueChange = { leftTrim = it }, valueRange = 0f..0.40f)
+        Text("Right Crop: ${(rightTrim * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+        Slider(value = rightTrim, onValueChange = { rightTrim = it }, valueRange = 0f..0.40f)
+        Text("Top Crop: ${(topFrac * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+        Slider(value = topTrim, onValueChange = { topTrim = it }, valueRange = 0f..0.40f)
+        Text("Bottom Crop: ${(bottomTrim * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+        Slider(value = bottomTrim, onValueChange = { bottomTrim = it }, valueRange = 0f..0.40f)
+      }
+    },
+    confirmButton = {
+      PocketActionButton(
+        onClick = { onConfirmCrop(leftFrac, topFrac, rightFrac, bottomFrac) },
+        text = "Apply Crop",
+        idleIcon = Icons.Rounded.Check,
+        modifier = Modifier.testTag("image_crop_apply_button"),
+      )
+    },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
 }
 
 @Composable
@@ -294,15 +563,18 @@ fun TextLayerEditorDialog(
   var coverColorArgb by remember(initialLayer.id) { mutableStateOf(initialLayer.coverColorArgb) }
 
   val textInkSwatches =
-    remember {
+    remember(initialLayer.colorArgb) {
       listOf(
+        initialLayer.colorArgb,
+        Color.Black.toArgb(),
         Color(0xFF111827).toArgb(),
+        Color(0xFF334155).toArgb(),
         Color(0xFF1E3A8A).toArgb(),
         Color(0xFFD61F26).toArgb(),
         Color(0xFF15803D).toArgb(),
         Color(0xFF6B21A8).toArgb(),
         Color.White.toArgb(),
-      )
+      ).distinct()
     }
 
   val draftLayer =
@@ -352,8 +624,7 @@ fun TextLayerEditorDialog(
             color = MaterialTheme.colorScheme.secondaryContainer,
           ) {
             Text(
-              text =
-                "Overlay Mode: Covers extracted PDF text with a matched mask and places your edited text cleanly above it (does not rewrite embedded font streams).",
+              text = "Replaces existing page text cleanly while matching nearby styling.",
               style = MaterialTheme.typography.bodySmall,
               modifier = Modifier.padding(8.dp),
             )
@@ -523,8 +794,8 @@ fun TextLayerEditorDialog(
           }
         }
 
-        Text("Size: ${fontSizeSp.toInt()} sp", style = MaterialTheme.typography.bodySmall)
-        Slider(value = fontSizeSp, onValueChange = { fontSizeSp = it }, valueRange = 9f..44f)
+        Text("Size: ${"%.1f".format(fontSizeSp)} pt", style = MaterialTheme.typography.bodySmall)
+        Slider(value = fontSizeSp.coerceIn(6f, 72f), onValueChange = { fontSizeSp = it }, valueRange = 6f..72f)
 
         Text("Width: ${(widthFraction * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
         Slider(value = widthFraction, onValueChange = { widthFraction = it }, valueRange = 0.16f..0.92f)
@@ -561,6 +832,347 @@ fun TextLayerEditorDialog(
         onClick = {
           onClearSuggestion()
           onConfirm(draftLayer)
+        },
+        text = "Apply",
+        modifier = Modifier.testTag("edit_pdf_text_confirm_button"),
+      )
+    },
+    dismissButton = {
+      TextButton(
+        onClick = {
+          onClearSuggestion()
+          onDismiss()
+        }
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
+fun PdfSpanTextEditorDialog(
+  initialEdit: PdfTextEditOp,
+  sourceSpan: PdfTextSpanElement?,
+  canRevert: Boolean,
+  isMatchingFont: Boolean,
+  aiSuggestion: AiFontMatchSuggestion?,
+  onRequestAiFontMatch: (PdfTextEditOp, PdfTextSpanElement?) -> Unit,
+  onClearSuggestion: () -> Unit,
+  onApply: (PdfTextEditOp) -> Unit,
+  onDeleteText: (PdfTextEditOp) -> Unit,
+  onRevert: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val reducedMotion = rememberPrefersReducedMotion()
+  var text by remember(initialEdit.id) { mutableStateOf(initialEdit.newText) }
+  var fontFamily by remember(initialEdit.id) { mutableStateOf(initialEdit.fontFamily) }
+  var fontSizeSp by remember(initialEdit.id) { mutableFloatStateOf(initialEdit.fontSizeSp.coerceIn(6f, 72f)) }
+  var colorArgb by remember(initialEdit.id) { mutableIntStateOf(initialEdit.colorArgb) }
+  var isBold by remember(initialEdit.id) { mutableStateOf(initialEdit.isBold) }
+  var isItalic by remember(initialEdit.id) { mutableStateOf(initialEdit.isItalic) }
+  var overrideFontFamily by remember(initialEdit.id) { mutableStateOf(initialEdit.overrideFontFamily) }
+
+  val textInkSwatches =
+    remember(initialEdit.origColorArgb) {
+      listOf(
+        initialEdit.origColorArgb,
+        Color.Black.toArgb(),
+        Color(0xFF111827).toArgb(),
+        Color(0xFF334155).toArgb(),
+        Color(0xFF1E3A8A).toArgb(),
+        Color(0xFFD61F26).toArgb(),
+        Color(0xFF15803D).toArgb(),
+        Color(0xFF6B21A8).toArgb(),
+        Color.White.toArgb(),
+      ).distinct()
+    }
+
+  val draftOp =
+    initialEdit.copy(
+      action = PdfTextEditAction.REPLACE,
+      newText = text,
+      fontFamily = fontFamily,
+      fontSizeSp = fontSizeSp,
+      colorArgb = colorArgb,
+      isBold = isBold,
+      isItalic = isItalic,
+      overrideFontFamily = overrideFontFamily,
+    )
+
+  AlertDialog(
+    onDismissRequest = {
+      onClearSuggestion()
+      onDismiss()
+    },
+    modifier = Modifier.testTag("pdf_span_text_editor_dialog"),
+    title = { Text("Edit Existing PDF Text", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 470.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Surface(
+          shape = MaterialTheme.shapes.small,
+          color =
+            if (initialEdit.useOverlayFallback) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.secondaryContainer,
+        ) {
+          Text(
+            text =
+              if (initialEdit.useOverlayFallback) {
+                sourceSpan?.warningReason
+                  ?: "Complex text layout detected. Edits match nearby font styling while preserving surrounding page content."
+              } else {
+                val detectedFont = sourceSpan?.fontName?.substringAfter('+')?.ifBlank { fontFamily.label } ?: fontFamily.label
+                "Matched \"$detectedFont\" (${"%.1f".format(initialEdit.origFontSizePt)}pt) and page ink color."
+              },
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(8.dp),
+          )
+        }
+
+        OutlinedTextField(
+          value = text,
+          onValueChange = { text = it },
+          label = { Text("PDF text content") },
+          minLines = 1,
+          maxLines = 5,
+          modifier = Modifier.fillMaxWidth().testTag("edit_pdf_text_input"),
+        )
+
+        // Clean preview with exact document ink and background — zero highlight
+        Surface(
+          shape = MaterialTheme.shapes.small,
+          color = Color(initialEdit.fallbackCoverColorArgb),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = text.ifBlank { "Text will be deleted if left empty" },
+            color = Color(colorArgb),
+            fontFamily = resolveComposeFontFamily(fontFamily),
+            fontSize = fontSizeSp.coerceIn(10f, 24f).sp,
+            fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
+            fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+          )
+        }
+
+        PocketTonalActionButton(
+          onClick = { onRequestAiFontMatch(draftOp, sourceSpan) },
+          enabled = !isMatchingFont,
+          actionState = if (isMatchingFont) AnimatedActionState.LOADING else AnimatedActionState.IDLE,
+          idleIcon = Icons.Rounded.AutoAwesome,
+          text = "AI Font Match Nearby Text",
+          loadingText = "Matching typography...",
+          modifier = Modifier.fillMaxWidth().testTag("edit_pdf_ai_font_match_button"),
+        )
+
+        AiScanSweepBar(
+          isActive = isMatchingFont,
+          label = "Scanning document fonts & colors...",
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        AnimatedVisibility(
+          visible = aiSuggestion != null,
+          enter = PocketMotionSpecs.panelEnter(reducedMotion),
+          exit = PocketMotionSpecs.panelExit(reducedMotion),
+        ) {
+          aiSuggestion?.let { suggestion ->
+            Surface(
+              shape = MaterialTheme.shapes.small,
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+              modifier = Modifier.fillMaxWidth().testTag("ai_font_match_result_card"),
+            ) {
+              Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                  text = "${suggestion.fontFamily.label} • ${"%.1f".format(suggestion.fontSizeSp)}pt",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(suggestion.confidenceNote, style = MaterialTheme.typography.bodySmall)
+                PocketActionButton(
+                  onClick = {
+                    fontFamily = suggestion.fontFamily
+                    fontSizeSp = suggestion.fontSizeSp.coerceIn(6f, 72f)
+                    colorArgb = suggestion.colorArgb
+                    isBold = suggestion.isBold
+                    isItalic = suggestion.isItalic
+                    overrideFontFamily = false
+                  },
+                  text = "Apply Match",
+                  idleIcon = Icons.Rounded.AutoAwesome,
+                  modifier = Modifier.fillMaxWidth().testTag("ai_font_match_apply_button"),
+                )
+              }
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Font Family", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          if (!overrideFontFamily && !initialEdit.useOverlayFallback) {
+            Text(
+              "Keeping Original Font",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (!initialEdit.useOverlayFallback) {
+            item {
+              FilterChip(
+                selected = !overrideFontFamily,
+                onClick = {
+                  overrideFontFamily = false
+                  fontFamily = initialEdit.fontFamily
+                  isBold = initialEdit.isBold
+                  isItalic = initialEdit.isItalic
+                },
+                label = { Text("Document Font") },
+              )
+            }
+          }
+          items(EditorFontFamily.entries) { ff ->
+            FilterChip(
+              selected = overrideFontFamily && fontFamily == ff,
+              onClick = {
+                fontFamily = ff
+                overrideFontFamily = true
+              },
+              label = { Text(ff.label) },
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          FilterChip(
+            selected = isBold,
+            onClick = {
+              isBold = !isBold
+              overrideFontFamily = true
+            },
+            label = { Icon(Icons.Rounded.FormatBold, contentDescription = "Bold") },
+          )
+          FilterChip(
+            selected = isItalic,
+            onClick = {
+              isItalic = !isItalic
+              overrideFontFamily = true
+            },
+            label = { Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic") },
+          )
+          Spacer(Modifier.weight(1f))
+          PocketBounceIconButton(
+            onClick = { fontSizeSp = (fontSizeSp - 0.5f).coerceAtLeast(6f) },
+            modifier = Modifier.size(48.dp),
+          ) {
+            Icon(Icons.Rounded.Remove, contentDescription = "Decrease font size")
+          }
+          Text("${"%.1f".format(fontSizeSp)} pt", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          PocketBounceIconButton(
+            onClick = { fontSizeSp = (fontSizeSp + 0.5f).coerceAtMost(72f) },
+            modifier = Modifier.size(48.dp),
+          ) {
+            Icon(Icons.Rounded.Add, contentDescription = "Increase font size")
+          }
+        }
+
+        Slider(
+          value = fontSizeSp,
+          onValueChange = { fontSizeSp = it },
+          valueRange = 6f..72f,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Text Color", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+          if (colorArgb == initialEdit.origColorArgb) {
+            Text(
+              "Matched Ink",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+          items(textInkSwatches) { swatch ->
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier.size(48.dp).clip(CircleShape).clickable { colorArgb = swatch },
+            ) {
+              Box(
+                modifier =
+                  Modifier.size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(swatch))
+                    .border(
+                      width = if (colorArgb == swatch) 3.dp else 1.2.dp,
+                      color = if (colorArgb == swatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                      shape = CircleShape,
+                    )
+              )
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              onClearSuggestion()
+              onDeleteText(draftOp.copy(action = PdfTextEditAction.DELETE, newText = ""))
+            },
+            modifier = Modifier.weight(1f).testTag("edit_pdf_delete_span_button"),
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Delete Text", color = MaterialTheme.colorScheme.error, maxLines = 1)
+          }
+          if (canRevert) {
+            OutlinedButton(
+              onClick = {
+                onClearSuggestion()
+                onRevert(initialEdit.id)
+              },
+              modifier = Modifier.weight(1f).testTag("edit_pdf_revert_span_button"),
+            ) {
+              Text("Revert", maxLines = 1)
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      PocketActionButton(
+        onClick = {
+          onClearSuggestion()
+          if (text.isBlank()) {
+            onDeleteText(draftOp.copy(action = PdfTextEditAction.DELETE, newText = ""))
+          } else {
+            onApply(draftOp)
+          }
         },
         text = "Apply",
         modifier = Modifier.testTag("edit_pdf_text_confirm_button"),
@@ -984,5 +1596,142 @@ fun IntegratedAiSignatureDialog(
       )
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+  )
+}
+
+@Composable
+fun FontPickerAndImportDialog(
+  detectedFontName: String?,
+  matchQuality: FontMatchQuality?,
+  activeFamily: EditorFontFamily,
+  activeImportedFontId: String?,
+  importedFonts: List<ImportedCustomFont>,
+  onSelectBuiltInFamily: (EditorFontFamily) -> Unit,
+  onSelectImportedFont: (ImportedCustomFont) -> Unit,
+  onDeleteImportedFont: (String) -> Unit,
+  onLaunchImportFont: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    modifier = Modifier.testTag("font_picker_dialog"),
+    title = { Text("Document Font & Library", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (!detectedFontName.isNullOrBlank() && matchQuality != null) {
+          val containerColor =
+            when (matchQuality) {
+              FontMatchQuality.EXACT_MATCH,
+              FontMatchQuality.IMPORTED_FONT -> MaterialTheme.colorScheme.secondaryContainer
+              FontMatchQuality.CLOSE_SUBSTITUTE,
+              FontMatchQuality.FALLBACK -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+            }
+          Surface(shape = MaterialTheme.shapes.small, color = containerColor) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = "PDF Font: $detectedFontName • ${matchQuality.label}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                text =
+                  when (matchQuality) {
+                    FontMatchQuality.EXACT_MATCH ->
+                      "Exact built-in metric match selected automatically."
+                    FontMatchQuality.IMPORTED_FONT ->
+                      "Matched to an imported font installed in your app vault."
+                    FontMatchQuality.CLOSE_SUBSTITUTE ->
+                      "Original font is not bundled locally. Selected ${activeFamily.label} as Closest Substitute (never mislabeled as exact). You can import a licensed .ttf/.otf font below."
+                    FontMatchQuality.FALLBACK ->
+                      "Embedded font metadata unavailable. Using closest style fallback."
+                  },
+                style = MaterialTheme.typography.bodySmall,
+              )
+            }
+          }
+        }
+
+        Text("Built-in App & Standard Fonts", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          items(EditorFontFamily.entries) { ff ->
+            FilterChip(
+              selected = activeImportedFontId == null && activeFamily == ff,
+              onClick = { onSelectBuiltInFamily(ff) },
+              label = { Text(ff.label) },
+              modifier = Modifier.testTag("font_family_option_${ff.name}"),
+            )
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Imported Custom Fonts (${importedFonts.size})",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+          )
+          PocketTonalActionButton(
+            onClick = onLaunchImportFont,
+            text = "Import .TTF/.OTF",
+            idleIcon = Icons.Rounded.UploadFile,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.testTag("font_import_button"),
+          )
+        }
+
+        if (importedFonts.isEmpty()) {
+          Text(
+            text = "No custom fonts imported yet. Import a licensed .ttf or .otf file from your device when a document uses custom typography.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        } else {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            importedFonts.forEach { font ->
+              val selected = activeImportedFontId == font.id
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                onClick = { onSelectImportedFont(font) },
+                modifier = Modifier.fillMaxWidth().testTag("font_imported_${font.id}"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(font.displayName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                      font.licenseNote,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                  PocketBounceIconButton(
+                    onClick = { onDeleteImportedFont(font.id) },
+                    modifier = Modifier.size(48.dp).testTag("font_delete_${font.id}"),
+                  ) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete imported font", tint = MaterialTheme.colorScheme.error)
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text("Close") }
+    },
   )
 }

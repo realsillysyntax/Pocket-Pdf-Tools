@@ -31,6 +31,8 @@ import com.example.bookmaker.ImportedFontEntry
 import com.example.bookmaker.ScanOcrStatus
 import com.example.bookmaker.ThemeImportOutcome
 import com.example.data.ManagedPdfEntity
+import com.example.notifications.NotificationDestinationType
+import com.example.notifications.SmartNotificationManager
 import com.example.pdf.CompressionQuality
 import com.example.pdf.ImageFilterPreset
 import com.example.pdf.OcrLanguage
@@ -85,6 +87,7 @@ class BookMakerViewModel(
   private val draftRepo: BookDraftRepository,
   private val pdfRepository: PdfRepository,
   private val pdfEngine: PdfEngine,
+  private val notificationManager: SmartNotificationManager? = null,
 ) : ViewModel() {
 
   private val _stage = MutableStateFlow(BookMakerStage.HUB)
@@ -733,6 +736,14 @@ class BookMakerViewModel(
 
       _ocrProgress.value = BookOcrProgressState(isRunning = false)
       flushSaveNow()
+      if (successCount > 0) {
+        notificationManager?.notifyOcrComplete(
+          title = "Book OCR Complete",
+          summary = "Extracted text from $successCount scanned page(s) in \"${project.title}\".",
+          destination = NotificationDestinationType.TOOLS,
+          dedupSuffix = "book_${project.id}_${successCount}",
+        )
+      }
       _statusBanner.value =
         if (failCount == 0) {
           "OCR finished for $successCount page(s). Please review extracted text carefully."
@@ -1024,9 +1035,17 @@ class BookMakerViewModel(
             savedPdfEntity = registered,
           )
         _statusBanner.value = "Book PDF saved to Library (${report.pageCount} pages)."
+        notificationManager?.notifyExportComplete(
+          fileName = registered.displayName,
+          detail = "Book PDF exported to Library (${report.pageCount} pages).",
+          pdfId = registered.id,
+          filePath = registered.filePath,
+        )
       } catch (t: Throwable) {
+        val msg = t.message ?: "Book PDF export failed."
         _exportState.value = BookExportUiState(isExporting = false)
-        _statusBanner.value = t.message ?: "Book PDF export failed."
+        _statusBanner.value = msg
+        notificationManager?.notifyProcessingError("Book PDF Export", msg)
       }
     }
   }
@@ -1039,6 +1058,7 @@ class BookMakerViewModel(
         draftRepo = BookDraftRepository(app.applicationContext),
         pdfRepository = app.pdfRepository,
         pdfEngine = app.pdfEngine,
+        notificationManager = app.notificationManager,
       ) as T
     }
   }

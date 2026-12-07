@@ -196,7 +196,6 @@ class UiRedesignVerificationTest {
           RewardsCenterScreen(
             balances = RewardBalances(),
             dailyQuotas = emptyList(),
-            transactions = emptyList(),
             adLoadState = AdLoadState.Idle,
             isOnline = true,
             activeTheme = SketchColorTheme.SUMI_INK,
@@ -213,6 +212,7 @@ class UiRedesignVerificationTest {
     }
 
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Studio").assertDoesNotExist()
     composeTestRule.onNodeWithTag("bm_option_write_book").assertIsDisplayed()
     composeTestRule.onNodeWithTag("bm_option_scan_book").assertIsDisplayed()
     composeTestRule.onNodeWithTag("book_maker_hub_list").performScrollToNode(hasText("No book drafts yet"))
@@ -220,10 +220,10 @@ class UiRedesignVerificationTest {
 
     showRewards = true
     composeTestRule.waitForIdle()
-    composeTestRule
-      .onNodeWithTag("rewards_center_screen_list")
-      .performScrollToNode(hasText("No reward transactions yet", substring = true))
-    composeTestRule.onNodeWithText("No reward transactions yet", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Current Rewards").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_history_toggle_button").assertDoesNotExist()
+    composeTestRule.onNodeWithText("No reward transactions yet", substring = true).assertDoesNotExist()
   }
 
   @Test
@@ -257,6 +257,9 @@ class UiRedesignVerificationTest {
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("home_edit_pdf_hero").assertIsDisplayed()
       composeTestRule.onNodeWithTag("home_book_maker_hero").assertIsDisplayed()
+      composeTestRule.onNodeWithText("NEW").assertDoesNotExist()
+      composeTestRule.onNodeWithText("Studio").assertDoesNotExist()
+      composeTestRule.onNodeWithText("Offline PDF studio ready").assertDoesNotExist()
     }
   }
 
@@ -286,7 +289,6 @@ class UiRedesignVerificationTest {
         RewardsCenterScreen(
           balances = RewardBalances(),
           dailyQuotas = emptyList(),
-          transactions = emptyList(),
           adLoadState = AdLoadState.Ready,
           isOnline = true,
           activeTheme = themeState,
@@ -335,7 +337,6 @@ class UiRedesignVerificationTest {
               advancedPassExpiresAtMs = System.currentTimeMillis() + 12 * 3_600_000L,
             ),
           dailyQuotas = emptyList(),
-          transactions = emptyList(),
           adLoadState = AdLoadState.Ready,
           isOnline = true,
           activeTheme = SketchColorTheme.SUMI_INK,
@@ -365,6 +366,9 @@ class UiRedesignVerificationTest {
     composeTestRule.onNodeWithText("5 / 10 credits").assertIsDisplayed()
 
     composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_watch_ad_button_${com.example.ads.RewardType.BATCH_OCR.id}"))
+    composeTestRule
       .onNodeWithTag("rc_watch_ad_button_${com.example.ads.RewardType.BATCH_OCR.id}")
       .assertIsDisplayed()
       .performClick()
@@ -382,7 +386,7 @@ class UiRedesignVerificationTest {
   }
 
   @Test
-  fun `PdfViewerScreen removes junky toolbar and shows only Download-Print and Edit options`() {
+  fun `PdfViewerScreen shows clean reading toolbar, two bottom actions, and moves Download-Print to More Options`() {
     val samplePdf =
       ManagedPdfEntity(
         id = 101L,
@@ -413,11 +417,10 @@ class UiRedesignVerificationTest {
 
     composeTestRule.waitForIdle()
 
-    // Old cluttered toolbar and top-bar icons must not exist
+    // Old cluttered toolbar and extra top-bar/editor buttons must not exist
     listOf(
       "viewer_action_toolbar",
-      "viewer_search_button",
-      "viewer_share_button",
+      "viewer_download_print_button",
       "viewer_doodle_button",
       "viewer_signature_button",
       "viewer_annotate_button",
@@ -435,18 +438,21 @@ class UiRedesignVerificationTest {
       composeTestRule.onNodeWithTag(tag).assertDoesNotExist()
     }
 
-    // Only Download / Print and Edit are exposed
-    composeTestRule.onNodeWithTag("viewer_download_print_button").assertIsDisplayed()
+    // Clean top bar (Search, Share, More) + 2 primary bottom actions (Mobile View, Edit)
+    composeTestRule.onNodeWithTag("viewer_search_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_share_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_more_options_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_mobile_view_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_edit_button").assertIsDisplayed()
 
-    // Tapping Edit opens editor section
+    // Tapping Edit opens editor workspace
     composeTestRule.onNodeWithTag("viewer_edit_button").performClick()
     assertEquals(samplePdf, editedDoc)
 
-    // Tapping Download / Print opens sheet with Download PDF & Print PDF options
-    composeTestRule.onNodeWithTag("viewer_download_print_button").performClick()
+    // Tapping More Options opens sheet with Download PDF & Print PDF options
+    composeTestRule.onNodeWithTag("viewer_more_options_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("viewer_download_print_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_more_options_sheet").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_download_option").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_print_option").assertIsDisplayed().performClick()
     assertEquals(samplePdf, printedDoc)

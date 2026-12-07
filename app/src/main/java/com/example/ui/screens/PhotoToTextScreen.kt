@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,11 +27,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,15 +59,21 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.OfflineBolt
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
@@ -86,6 +100,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,7 +114,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.getSelectedText
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -111,6 +129,8 @@ import com.example.pdf.ImageAdjustments
 import com.example.pdf.ImageFilterPreset
 import com.example.pdf.OcrLanguage
 import com.example.pdf.OcrMode
+import com.example.pdf.OcrProject
+import com.example.pdf.OcrProjectRepository
 import com.example.pdf.PhotoOcrEngine
 import com.example.ui.components.PocketStatusPill
 import com.example.ui.theme.AiScanSweepBar
@@ -124,6 +144,8 @@ import com.example.ui.theme.SketchCard
 import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -140,16 +162,35 @@ fun PhotoToTextScreen(
   isOnline: Boolean,
   onBack: () -> Unit,
   onSaveExportedPdfToHistory: (File, String) -> Unit,
+  onOcrCompleted: (String) -> Unit = {},
+  onExportCompleted: (String) -> Unit = {},
+  initialSelectedUris: List<Uri> = emptyList(),
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val reducedMotion = rememberPrefersReducedMotion()
   val allowanceManager = remember(context) { DailyAllowanceManager(context.applicationContext) }
+  val projectRepository = remember(context) { OcrProjectRepository(context.applicationContext) }
   var ocrQuotaSnapshot by remember { mutableStateOf(allowanceManager.getSnapshot(OnlineFeatureQuota.ONLINE_OCR)) }
 
   // Selected images
-  val selectedUris = remember { mutableStateListOf<Uri>() }
+  val selectedUris = remember { mutableStateListOf<Uri>().apply { addAll(initialSelectedUris) } }
   var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+
+  // Saved projects state
+  val savedProjects = remember { mutableStateListOf<OcrProject>() }
+  var activeProjectId by remember { mutableStateOf<String?>(null) }
+  var activeProjectTitle by remember { mutableStateOf("OCR Project") }
+  var hasUnsavedProjectEdits by remember { mutableStateOf(false) }
+  var showSaveProjectDialog by remember { mutableStateOf(false) }
+  var saveProjectTitleDraft by remember { mutableStateOf("") }
+  var isSavingProject by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    val loaded = projectRepository.listProjects()
+    savedProjects.clear()
+    savedProjects.addAll(loaded)
+  }
 
   // Language & Mode
   var selectedLanguage by remember {
@@ -178,18 +219,21 @@ fun PhotoToTextScreen(
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var activeJob by remember { mutableStateOf<Job?>(null) }
 
-  // Results Editor state
+  // Results Editor state (backed by real TextFieldValue for selection, cursor, cut/copy/paste)
   var isInResultsView by remember { mutableStateOf(false) }
-  var extractedText by remember { mutableStateOf("") }
+  var textFieldValue by remember { mutableStateOf(TextFieldValue("")) }
+  val extractedText = textFieldValue.text
   var detectedLanguageLabel by remember { mutableStateOf("") }
   var lastUsedOnline by remember { mutableStateOf(false) }
   var showImagePreview by remember { mutableStateOf(false) }
 
   // Undo / Redo & Find
-  val undoStack = remember { mutableStateListOf<String>() }
-  val redoStack = remember { mutableStateListOf<String>() }
+  val undoStack = remember { mutableStateListOf<TextFieldValue>() }
+  val redoStack = remember { mutableStateListOf<TextFieldValue>() }
+  var lastUndoPushMs by remember { mutableLongStateOf(0L) }
   var showFindBar by remember { mutableStateOf(false) }
   var findQuery by remember { mutableStateOf("") }
+  var activeMatchIndex by remember { mutableIntStateOf(0) }
 
   // Export dialog
   var showExportDialog by remember { mutableStateOf(false) }
@@ -224,23 +268,26 @@ fun PhotoToTextScreen(
         scope.launch {
           isExporting = true
           runCatching {
-            val tempFile = File(context.cacheDir, "ocr_export.${exportFormat.ext}")
+            val sharedDir = File(context.cacheDir, "shared").apply { if (!exists()) mkdirs() }
+            val tempFile = File(sharedDir, "ocr_export_${System.currentTimeMillis()}.${exportFormat.ext}")
             when (exportFormat) {
               OcrExportFormat.TXT -> PhotoOcrEngine.exportToTxt(extractedText, tempFile)
-              OcrExportFormat.PDF -> PhotoOcrEngine.exportToUnicodePdf(extractedText, tempFile)
+              OcrExportFormat.PDF -> PhotoOcrEngine.exportToUnicodePdf(extractedText, tempFile, context)
               OcrExportFormat.DOCX -> PhotoOcrEngine.exportToUnicodeDocx(extractedText, tempFile)
             }
             context.contentResolver.openOutputStream(uri)?.use { out ->
               tempFile.inputStream().use { it.copyTo(out) }
-            }
+              out.flush()
+            } ?: error("Unable to open export destination.")
             if (exportFormat == OcrExportFormat.PDF) {
-              onSaveExportedPdfToHistory(tempFile, "$exportFileName.pdf")
+              onSaveExportedPdfToHistory(tempFile, "${exportFileName.trim()}.pdf")
             }
           }.onSuccess {
-            Toast.makeText(context, "Saved $exportFileName.${exportFormat.ext}", Toast.LENGTH_SHORT).show()
+            showToastSafe(context, "Saved ${exportFileName.trim()}.${exportFormat.ext}")
+            onExportCompleted("${exportFileName.trim()}.${exportFormat.ext}")
             showExportDialog = false
           }.onFailure { err ->
-            Toast.makeText(context, "Save failed: ${err.message}", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "Save failed: ${err.message}", Toast.LENGTH_LONG)
           }
           isExporting = false
         }
@@ -249,22 +296,181 @@ fun PhotoToTextScreen(
 
   fun launchCamera() {
     runCatching {
-      val photoFile = File(context.cacheDir, "ocr_cam_${System.currentTimeMillis()}.jpg")
+      val scansDir = File(context.cacheDir, "scans").apply { if (!exists()) mkdirs() }
+      val photoFile = File(scansDir, "ocr_cam_${System.currentTimeMillis()}.jpg")
       val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photoFile)
       pendingCameraUri = uri
       cameraLauncher.launch(uri)
     }.onFailure {
-      Toast.makeText(context, "Camera unavailable: ${it.message}", Toast.LENGTH_SHORT).show()
+      showToastSafe(context, "Camera unavailable: ${it.message}")
     }
   }
 
-  fun updateTextWithUndo(newText: String) {
-    if (newText != extractedText) {
-      undoStack.add(extractedText)
-      if (undoStack.size > 30) undoStack.removeAt(0)
-      redoStack.clear()
-      extractedText = newText
+  fun updateTextWithUndo(newValue: TextFieldValue, forceCheckpoint: Boolean = false) {
+    val previous = textFieldValue
+    if (newValue.text == previous.text) {
+      // Pure selection/cursor change
+      textFieldValue = newValue
+      return
     }
+    val now = System.currentTimeMillis()
+    val deltaLen = kotlin.math.abs(newValue.text.length - previous.text.length)
+    val endedWord =
+      newValue.text.length > previous.text.length &&
+        newValue.selection.start > 0 &&
+        newValue.text[newValue.selection.start - 1].isWhitespace()
+    val shouldPush =
+      forceCheckpoint ||
+        undoStack.isEmpty() ||
+        deltaLen > 1 ||
+        endedWord ||
+        (now - lastUndoPushMs > 750L)
+
+    if (shouldPush) {
+      undoStack.add(previous)
+      if (undoStack.size > 80) undoStack.removeAt(0)
+      lastUndoPushMs = now
+    }
+    redoStack.clear()
+    textFieldValue = newValue
+    hasUnsavedProjectEdits = true
+  }
+
+  fun performUndo() {
+    if (undoStack.isEmpty()) return
+    redoStack.add(textFieldValue)
+    textFieldValue = undoStack.removeAt(undoStack.lastIndex)
+    hasUnsavedProjectEdits = true
+  }
+
+  fun performRedo() {
+    if (redoStack.isEmpty()) return
+    undoStack.add(textFieldValue)
+    textFieldValue = redoStack.removeAt(redoStack.lastIndex)
+    hasUnsavedProjectEdits = true
+  }
+
+  fun performSelectAll() {
+    if (textFieldValue.text.isEmpty()) return
+    textFieldValue = textFieldValue.copy(selection = TextRange(0, textFieldValue.text.length))
+  }
+
+  fun performCopySelectionOrAll() {
+    val hasSelection = !textFieldValue.selection.collapsed
+    val textToCopy = if (hasSelection) textFieldValue.getSelectedText().text else textFieldValue.text
+    if (textToCopy.isEmpty()) return
+    copyToClipboard(context, textToCopy)
+    Toast.makeText(
+      context,
+      if (hasSelection) "Copied selection to clipboard" else "Copied all text to clipboard",
+      Toast.LENGTH_SHORT,
+    ).show()
+  }
+
+  fun performCutSelection() {
+    val sel = textFieldValue.selection
+    if (sel.collapsed) return
+    val minIdx = sel.min.coerceIn(0, textFieldValue.text.length)
+    val maxIdx = sel.max.coerceIn(0, textFieldValue.text.length)
+    if (minIdx >= maxIdx) return
+    val selectedChunk = textFieldValue.text.substring(minIdx, maxIdx)
+    copyToClipboard(context, selectedChunk)
+    val nextText = textFieldValue.text.removeRange(minIdx, maxIdx)
+    updateTextWithUndo(
+      TextFieldValue(text = nextText, selection = TextRange(minIdx)),
+      forceCheckpoint = true,
+    )
+  }
+
+  fun performDeleteSelectionOrClear() {
+    val sel = textFieldValue.selection
+    if (!sel.collapsed) {
+      val minIdx = sel.min.coerceIn(0, textFieldValue.text.length)
+      val maxIdx = sel.max.coerceIn(0, textFieldValue.text.length)
+      val nextText = textFieldValue.text.removeRange(minIdx, maxIdx)
+      updateTextWithUndo(
+        TextFieldValue(text = nextText, selection = TextRange(minIdx)),
+        forceCheckpoint = true,
+      )
+    } else if (textFieldValue.text.isNotEmpty()) {
+      updateTextWithUndo(
+        TextFieldValue(text = "", selection = TextRange(0)),
+        forceCheckpoint = true,
+      )
+    }
+  }
+
+  fun performPasteFromClipboard() {
+    val clipText = readFromClipboard(context)
+    if (clipText.isNullOrEmpty()) {
+      Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+      return
+    }
+    val curText = textFieldValue.text
+    val minIdx = textFieldValue.selection.min.coerceIn(0, curText.length)
+    val maxIdx = textFieldValue.selection.max.coerceIn(0, curText.length)
+    val nextText = buildString {
+      append(curText, 0, minIdx)
+      append(clipText)
+      append(curText, maxIdx, curText.length)
+    }
+    val cursor = minIdx + clipText.length
+    updateTextWithUndo(
+      TextFieldValue(text = nextText, selection = TextRange(cursor)),
+      forceCheckpoint = true,
+    )
+  }
+
+  fun saveProjectToDisk(titleInput: String) {
+    scope.launch {
+      isSavingProject = true
+      runCatching {
+        projectRepository.saveProject(
+          existingId = activeProjectId,
+          title = titleInput,
+          text = extractedText,
+          languageCode = selectedLanguage.code,
+          detectedLanguage = detectedLanguageLabel.ifBlank { selectedLanguage.name },
+          usedOnline = lastUsedOnline,
+          ocrModeName = ocrMode.name,
+          sourceUris = selectedUris.toList(),
+        )
+      }.onSuccess { saved ->
+        activeProjectId = saved.id
+        activeProjectTitle = saved.title
+        hasUnsavedProjectEdits = false
+        val reloaded = projectRepository.listProjects()
+        savedProjects.clear()
+        savedProjects.addAll(reloaded)
+        showSaveProjectDialog = false
+        showToastSafe(context, "Saved project \"${saved.title}\"")
+      }.onFailure { err ->
+        showToastSafe(context, "Save project failed: ${err.message}", Toast.LENGTH_LONG)
+      }
+      isSavingProject = false
+    }
+  }
+
+  fun openSavedProject(project: OcrProject) {
+    activeProjectId = project.id
+    activeProjectTitle = project.title
+    selectedUris.clear()
+    project.imageFilePaths
+      .map { File(it) }
+      .filter { it.exists() }
+      .forEach { selectedUris.add(Uri.fromFile(it)) }
+    selectedLanguage =
+      PhotoOcrEngine.supportedLanguages.firstOrNull { it.code == project.languageCode }
+        ?: PhotoOcrEngine.supportedLanguages.first { it.code == "en" }
+    ocrMode = runCatching { OcrMode.valueOf(project.ocrModeName) }.getOrDefault(OcrMode.AUTO)
+    detectedLanguageLabel = project.detectedLanguage
+    lastUsedOnline = project.usedOnline
+    undoStack.clear()
+    redoStack.clear()
+    textFieldValue = TextFieldValue(text = project.text, selection = TextRange(project.text.length))
+    hasUnsavedProjectEdits = false
+    exportFileName = project.title.replace(Regex("[^A-Za-z0-9._ -]"), "_").ifBlank { "OCR_Export" }
+    isInResultsView = true
   }
 
   fun startOcrExecution() {
@@ -319,12 +525,17 @@ fun PhotoToTextScreen(
           isProcessing = false
           undoStack.clear()
           redoStack.clear()
-          extractedText = result.combinedText
+          textFieldValue = TextFieldValue(text = result.combinedText, selection = TextRange(0))
           detectedLanguageLabel = result.detectedLanguage
           lastUsedOnline = result.usedOnline
+          activeProjectId = null
+          activeProjectTitle = "OCR Scan (${result.detectedLanguage})"
+          hasUnsavedProjectEdits = result.combinedText.isNotBlank()
           isInResultsView = true
           if (result.combinedText.isBlank()) {
-            Toast.makeText(context, "No readable text found in the selected image(s).", Toast.LENGTH_LONG).show()
+            showToastSafe(context, "No readable text found in the selected image(s).", Toast.LENGTH_LONG)
+          } else {
+            onOcrCompleted("Extracted text (${result.detectedLanguage}) from ${selectedUris.size} photo(s).")
           }
         }.onFailure { err ->
           isProcessing = false
@@ -356,8 +567,10 @@ fun PhotoToTextScreen(
 
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         navigationIcon = {
           PocketBounceIconButton(
@@ -409,7 +622,7 @@ fun PhotoToTextScreen(
     AnimatedContent(
       targetState = ocrStage,
       transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding).imePadding(),
       label = "ocr_stage_transition",
     ) { stage ->
       if (stage == 0) {
@@ -432,6 +645,91 @@ fun PhotoToTextScreen(
               .padding(horizontal = 16.dp, vertical = 12.dp),
           verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+          // Saved OCR Projects (persistent across sessions)
+          AnimatedVisibility(
+            visible = savedProjects.isNotEmpty(),
+            enter = PocketMotionSpecs.panelEnter(reducedMotion),
+            exit = PocketMotionSpecs.panelExit(reducedMotion),
+          ) {
+            SketchCard(seed = 5, modifier = Modifier.fillMaxWidth()) {
+              Column(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                      text = "Saved Text Projects",
+                      style = MaterialTheme.typography.titleMedium,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                  PocketStatusPill(
+                    text = "${savedProjects.size}",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  )
+                }
+                savedProjects.forEach { proj ->
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .clickable { openSavedProject(proj) }
+                        .testTag("photo_ocr_project_${proj.id}"),
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                          text = proj.title,
+                          style = MaterialTheme.typography.titleSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        val stamp = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(proj.updatedAtMs))
+                        Text(
+                          text = "${proj.detectedLanguage} • ${proj.text.length} chars • $stamp",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                      PocketBounceIconButton(
+                        onClick = {
+                          scope.launch {
+                            projectRepository.deleteProject(proj.id)
+                            savedProjects.removeAll { it.id == proj.id }
+                            if (activeProjectId == proj.id) activeProjectId = null
+                          }
+                        },
+                        modifier = Modifier.size(48.dp).testTag("photo_ocr_delete_project_${proj.id}"),
+                      ) {
+                        Icon(
+                          Icons.Rounded.DeleteOutline,
+                          contentDescription = "Delete project ${proj.title}",
+                          tint = MaterialTheme.colorScheme.error,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
           // Image Selection Card
           SketchCard(seed = 11, modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -479,33 +777,6 @@ fun PhotoToTextScreen(
                   idleIcon = Icons.Rounded.CameraAlt,
                   modifier = Modifier.weight(1f).testTag("photo_ocr_take_photo"),
                 )
-              }
-
-              if (selectedUris.isEmpty()) {
-                Surface(
-                  shape = RoundedCornerShape(10.dp),
-                  color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                  ) {
-                    Icon(
-                      Icons.Rounded.Image,
-                      contentDescription = null,
-                      tint = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                      text = "Add one or more document photos from Gallery or Camera to extract editable text.",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                }
               }
 
               AnimatedVisibility(
@@ -828,6 +1099,13 @@ fun PhotoToTextScreen(
                   if (lastUsedOnline) MaterialTheme.colorScheme.onPrimaryContainer
                   else MaterialTheme.colorScheme.onTertiaryContainer,
               )
+              if (activeProjectId != null && !hasUnsavedProjectEdits) {
+                PocketStatusPill(
+                  text = "Saved",
+                  containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                  contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
             val wordCount =
               remember(extractedText) {
@@ -864,55 +1142,40 @@ fun PhotoToTextScreen(
             }
           }
 
-          // Action Toolbar
+          // Action Toolbar (Real selection, cut/copy/paste, undo/redo, find, save project)
           Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             PocketBounceIconButton(
-              onClick = {
-                if (undoStack.isNotEmpty()) {
-                  redoStack.add(extractedText)
-                  extractedText = undoStack.removeAt(undoStack.lastIndex)
-                }
-              },
+              onClick = { performUndo() },
               enabled = undoStack.isNotEmpty(),
-              modifier = Modifier.size(48.dp),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_undo"),
             ) {
               Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
             }
             PocketBounceIconButton(
-              onClick = {
-                if (redoStack.isNotEmpty()) {
-                  undoStack.add(extractedText)
-                  extractedText = redoStack.removeAt(redoStack.lastIndex)
-                }
-              },
+              onClick = { performRedo() },
               enabled = redoStack.isNotEmpty(),
-              modifier = Modifier.size(48.dp),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_redo"),
             ) {
               Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
             }
             PocketBounceIconButton(
-              onClick = { showFindBar = !showFindBar },
-              modifier = Modifier.size(48.dp),
+              onClick = { performSelectAll() },
+              enabled = extractedText.isNotEmpty(),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_select_all"),
             ) {
-              Icon(Icons.Rounded.Search, contentDescription = "Find text")
-            }
-            PocketBounceIconButton(
-              onClick = { showImagePreview = !showImagePreview },
-              modifier = Modifier.size(48.dp),
-            ) {
-              Icon(Icons.Rounded.Image, contentDescription = "Toggle original photo")
+              Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
             }
             PocketBounceIconButton(
               onClick = {
-                copyToClipboard(context, extractedText)
+                performCopySelectionOrAll()
                 justCopiedNonce++
-                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
               },
-              modifier = Modifier.size(48.dp),
+              enabled = extractedText.isNotEmpty(),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_copy"),
             ) {
               AnimatedContent(
                 targetState = showCopiedBadge,
@@ -927,6 +1190,63 @@ fun PhotoToTextScreen(
               }
             }
             PocketBounceIconButton(
+              onClick = { performCutSelection() },
+              enabled = !textFieldValue.selection.collapsed,
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_cut"),
+            ) {
+              Icon(Icons.Rounded.ContentCut, contentDescription = "Cut selected text")
+            }
+            PocketBounceIconButton(
+              onClick = { performPasteFromClipboard() },
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_paste"),
+            ) {
+              Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste")
+            }
+            PocketBounceIconButton(
+              onClick = { performDeleteSelectionOrClear() },
+              enabled = extractedText.isNotEmpty(),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_delete"),
+            ) {
+              Icon(
+                Icons.Rounded.DeleteOutline,
+                contentDescription =
+                  if (!textFieldValue.selection.collapsed) "Delete selection" else "Clear text",
+              )
+            }
+            PocketBounceIconButton(
+              onClick = { showFindBar = !showFindBar },
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_find_toggle"),
+            ) {
+              Icon(Icons.Rounded.Search, contentDescription = "Find text")
+            }
+            PocketBounceIconButton(
+              onClick = { showImagePreview = !showImagePreview },
+              enabled = selectedUris.isNotEmpty(),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_preview_toggle"),
+            ) {
+              Icon(Icons.Rounded.Image, contentDescription = "Toggle original photo")
+            }
+            PocketBounceIconButton(
+              onClick = {
+                if (activeProjectId != null) {
+                  saveProjectToDisk(activeProjectTitle)
+                } else {
+                  saveProjectTitleDraft =
+                    extractedText.lineSequence().firstOrNull { it.isNotBlank() }?.take(32)?.trim()
+                      ?: "OCR Note (${detectedLanguageLabel.ifBlank { selectedLanguage.name }})"
+                  showSaveProjectDialog = true
+                }
+              },
+              enabled = extractedText.isNotEmpty() && !isSavingProject,
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_save_project"),
+            ) {
+              Icon(
+                Icons.Rounded.Save,
+                contentDescription = "Save text project",
+                tint = if (hasUnsavedProjectEdits) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+              )
+            }
+            PocketBounceIconButton(
               onClick = {
                 val shareIntent =
                   Intent(Intent.ACTION_SEND).apply {
@@ -935,60 +1255,99 @@ fun PhotoToTextScreen(
                   }
                 context.startActivity(Intent.createChooser(shareIntent, "Share extracted text"))
               },
-              modifier = Modifier.size(48.dp),
+              enabled = extractedText.isNotBlank(),
+              modifier = Modifier.size(48.dp).testTag("photo_ocr_share_text"),
             ) {
               Icon(Icons.Rounded.Share, contentDescription = "Share text")
             }
-            PocketBounceIconButton(
-              onClick = {
-                copyToClipboard(context, extractedText)
-                justCopiedNonce++
-                Toast.makeText(context, "All text selected & copied", Toast.LENGTH_SHORT).show()
-              },
-              modifier = Modifier.size(48.dp),
-            ) {
-              Icon(Icons.Rounded.SelectAll, contentDescription = "Select all")
-            }
-            PocketBounceIconButton(
-              onClick = { updateTextWithUndo("") },
-              enabled = extractedText.isNotEmpty(),
-              modifier = Modifier.size(48.dp),
-            ) {
-              Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear text")
-            }
           }
 
-          // Inline Find Bar
+          // Inline Find Bar with Real Selection Navigation
           AnimatedVisibility(
             visible = showFindBar,
             enter = PocketMotionSpecs.panelEnter(reducedMotion),
             exit = PocketMotionSpecs.panelExit(reducedMotion),
           ) {
-            val matchCount =
+            val matches =
               remember(extractedText, findQuery) {
-                if (findQuery.isBlank()) 0
-                else Regex(Regex.escape(findQuery), RegexOption.IGNORE_CASE).findAll(extractedText).count()
+                if (findQuery.isBlank()) emptyList()
+                else Regex(Regex.escape(findQuery), RegexOption.IGNORE_CASE).findAll(extractedText).toList()
               }
-            OutlinedTextField(
-              value = findQuery,
-              onValueChange = { findQuery = it },
-              singleLine = true,
-              label = { Text("Find in text ($matchCount matches)") },
-              trailingIcon = {
-                PocketBounceIconButton(
-                  onClick = { findQuery = ""; showFindBar = false },
-                  modifier = Modifier.size(48.dp),
-                ) {
-                  Icon(Icons.Rounded.Close, contentDescription = "Close find")
-                }
-              },
+            Row(
               modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              OutlinedTextField(
+                value = findQuery,
+                onValueChange = { q ->
+                  findQuery = q
+                  activeMatchIndex = 0
+                  if (q.isNotBlank()) {
+                    Regex(Regex.escape(q), RegexOption.IGNORE_CASE).find(extractedText)?.let { first ->
+                      textFieldValue =
+                        textFieldValue.copy(selection = TextRange(first.range.first, first.range.last + 1))
+                    }
+                  }
+                },
+                singleLine = true,
+                label = { Text("Find (${matches.size} matches)") },
+                trailingIcon = {
+                  PocketBounceIconButton(
+                    onClick = { findQuery = ""; showFindBar = false },
+                    modifier = Modifier.size(48.dp),
+                  ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close find")
+                  }
+                },
+                modifier = Modifier.weight(1f).testTag("photo_ocr_find_input"),
+              )
+              PocketBounceIconButton(
+                enabled = matches.isNotEmpty(),
+                onClick = {
+                  if (matches.isNotEmpty()) {
+                    val prev = (activeMatchIndex - 1 + matches.size) % matches.size
+                    activeMatchIndex = prev
+                    val m = matches[prev]
+                    textFieldValue =
+                      textFieldValue.copy(selection = TextRange(m.range.first, m.range.last + 1))
+                  }
+                },
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
+              }
+              PocketBounceIconButton(
+                enabled = matches.isNotEmpty(),
+                onClick = {
+                  if (matches.isNotEmpty()) {
+                    val next = (activeMatchIndex + 1) % matches.size
+                    activeMatchIndex = next
+                    val m = matches[next]
+                    textFieldValue =
+                      textFieldValue.copy(selection = TextRange(m.range.first, m.range.last + 1))
+                  }
+                },
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
+              }
+            }
+          }
+
+          // Selection count indicator when text is selected
+          if (!textFieldValue.selection.collapsed) {
+            val selectedCount = textFieldValue.selection.length
+            Text(
+              text = "$selectedCount character(s) selected",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
             )
           }
 
-          // Editable Extracted Text Box
+          // Genuine Editable Extracted Text Box
           OutlinedTextField(
-            value = extractedText,
+            value = textFieldValue,
             onValueChange = { updateTextWithUndo(it) },
             modifier =
               Modifier.fillMaxWidth().weight(1f).testTag("photo_ocr_result_editor"),
@@ -1035,6 +1394,43 @@ fun PhotoToTextScreen(
         }
       }
     }
+  }
+
+  // Save OCR Project Dialog
+  if (showSaveProjectDialog) {
+    AlertDialog(
+      onDismissRequest = { if (!isSavingProject) showSaveProjectDialog = false },
+      title = { Text("Save OCR Text Project") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Saves your edited text and a private copy of the photo(s) inside Pocket PDF. Original gallery images are never altered.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          OutlinedTextField(
+            value = saveProjectTitleDraft,
+            onValueChange = { saveProjectTitleDraft = it },
+            singleLine = true,
+            label = { Text("Project name") },
+            modifier = Modifier.fillMaxWidth().testTag("photo_ocr_project_name_input"),
+          )
+        }
+      },
+      confirmButton = {
+        PocketActionButton(
+          enabled = saveProjectTitleDraft.isNotBlank() && !isSavingProject,
+          text = "Save Project",
+          onClick = { saveProjectToDisk(saveProjectTitleDraft) },
+          modifier = Modifier.testTag("photo_ocr_confirm_save_project"),
+        )
+      },
+      dismissButton = {
+        TextButton(enabled = !isSavingProject, onClick = { showSaveProjectDialog = false }) {
+          Text("Cancel")
+        }
+      },
+    )
   }
 
   // Searchable Language Picker Dialog
@@ -1098,7 +1494,7 @@ fun PhotoToTextScreen(
             singleLine = true,
             label = { Text("File name") },
             suffix = { Text(".${exportFormat.ext}") },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("photo_ocr_export_filename_input"),
           )
           Text(
             text = "Preview:",
@@ -1133,6 +1529,7 @@ fun PhotoToTextScreen(
           onClick = {
             createDocumentLauncher.launch("${exportFileName.trim()}.${exportFormat.ext}")
           },
+          modifier = Modifier.testTag("photo_ocr_export_save_device"),
         )
       },
       dismissButton = {
@@ -1143,11 +1540,12 @@ fun PhotoToTextScreen(
               scope.launch {
                 isExporting = true
                 runCatching {
-                  val outFile = File(context.cacheDir, "${exportFileName.trim()}.${exportFormat.ext}")
+                  val sharedDir = File(context.cacheDir, "shared").apply { if (!exists()) mkdirs() }
+                  val outFile = File(sharedDir, "${exportFileName.trim()}.${exportFormat.ext}")
                   when (exportFormat) {
                     OcrExportFormat.TXT -> PhotoOcrEngine.exportToTxt(extractedText, outFile)
                     OcrExportFormat.PDF -> {
-                      PhotoOcrEngine.exportToUnicodePdf(extractedText, outFile)
+                      PhotoOcrEngine.exportToUnicodePdf(extractedText, outFile, context)
                       onSaveExportedPdfToHistory(outFile, "${exportFileName.trim()}.pdf")
                     }
                     OcrExportFormat.DOCX -> PhotoOcrEngine.exportToUnicodeDocx(extractedText, outFile)
@@ -1160,8 +1558,9 @@ fun PhotoToTextScreen(
                       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                   context.startActivity(Intent.createChooser(shareIntent, "Share ${exportFormat.label}"))
+                  onExportCompleted("${exportFileName.trim()}.${exportFormat.ext}")
                 }.onFailure {
-                  Toast.makeText(context, "Share failed: ${it.message}", Toast.LENGTH_LONG).show()
+                  showToastSafe(context, "Share failed: ${it.message}", Toast.LENGTH_LONG)
                 }
                 isExporting = false
                 showExportDialog = false
@@ -1339,4 +1738,21 @@ private fun LanguagePickerDialog(
 private fun copyToClipboard(context: Context, text: String) {
   val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
   clipboard.setPrimaryClip(ClipData.newPlainText("OCR Text", text))
+}
+
+private fun readFromClipboard(context: Context): String? {
+  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+  val clip = clipboard.primaryClip ?: return null
+  if (clip.itemCount <= 0) return null
+  return clip.getItemAt(0).coerceToText(context)?.toString()
+}
+
+private fun showToastSafe(context: Context, message: String, duration: Int = Toast.LENGTH_SHORT) {
+  if (Looper.myLooper() == Looper.getMainLooper()) {
+    Toast.makeText(context, message, duration).show()
+  } else {
+    Handler(Looper.getMainLooper()).post {
+      Toast.makeText(context, message, duration).show()
+    }
+  }
 }

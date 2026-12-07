@@ -41,8 +41,8 @@ android {
     applicationId = "com.egdarworks.pocketpdftools"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "3.0"
+    versionCode = 8
+    versionName = "8.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -68,8 +68,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -135,6 +135,32 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+  bundle {
+    abi {
+      enableSplit = true
+    }
+    density {
+      enableSplit = true
+    }
+    language {
+      enableSplit = true
+    }
+  }
+  packaging {
+    resources {
+      excludes +=
+        listOf(
+          "org/bouncycastle/pqc/**",
+          "DebugProbesKt.bin",
+          "META-INF/INDEX.LIST",
+          "META-INF/*.kotlin_module",
+          "META-INF/versions/*/OSGI-INF/**",
+          "META-INF/LICENSE*",
+          "META-INF/NOTICE*",
+          "META-INF/*.version",
+        )
+    }
+  }
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
@@ -158,7 +184,9 @@ dependencies {
   // implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
-  implementation(libs.androidx.compose.material.icons.extended)
+  // Replaced 84 MB material-icons-extended dependency with only the 172 used icons under
+  // app/src/main/java/androidx/compose/material/icons/ to prevent release bundle 504 timeouts.
+  // implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
@@ -180,7 +208,7 @@ dependencies {
   // implementation(libs.androidx.credentials.play.services)
   // implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
-  implementation(libs.firebase.appcheck.debug)
+  debugImplementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
@@ -202,9 +230,13 @@ dependencies {
   implementation(libs.pdfbox.android)
   implementation(libs.mlkit.text.recognition)
 
+  // Background document tasks with ForegroundInfo system progress notifications
+  implementation(libs.androidx.work.runtime.ktx)
+
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
+  testImplementation(libs.androidx.work.testing)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)

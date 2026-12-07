@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -69,8 +71,39 @@ fun PageOrganizerDialog(
   onDeletePage: (Int) -> Unit,
   onInsertBlankPage: () -> Unit,
   onInsertImagePage: () -> Unit,
+  onInsertImageAt: ((Int) -> Unit)? = null,
+  onReplacePageWithImage: ((Int) -> Unit)? = null,
   onDismiss: () -> Unit,
 ) {
+  var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
+
+  pendingDeleteIndex?.let { delIdx ->
+    if (delIdx in pages.indices && pages.size > 1) {
+      AlertDialog(
+        onDismissRequest = { pendingDeleteIndex = null },
+        modifier = Modifier.testTag("organizer_delete_confirm_dialog"),
+        title = { Text("Delete Page ${delIdx + 1}?", fontWeight = FontWeight.Bold) },
+        text = { Text("Remove Page ${delIdx + 1} from this document? You can Undo anytime before saving.") },
+        confirmButton = {
+          PocketActionButton(
+            onClick = {
+              pendingDeleteIndex = null
+              onDeletePage(delIdx)
+            },
+            text = "Delete",
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.testTag("organizer_delete_confirm_button"),
+          )
+        },
+        dismissButton = {
+          TextButton(onClick = { pendingDeleteIndex = null }) { Text("Cancel") }
+        },
+      )
+    } else {
+      pendingDeleteIndex = null
+    }
+  }
+
   AlertDialog(
     onDismissRequest = onDismiss,
     modifier = Modifier.testTag("edit_pdf_page_organizer_dialog"),
@@ -94,6 +127,25 @@ fun PageOrganizerDialog(
             modifier = Modifier.weight(1f).testTag("organizer_insert_image_button"),
           )
         }
+        if (onInsertImageAt != null) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            TextButton(
+              onClick = { onInsertImageAt(0) },
+              modifier = Modifier.weight(1f).testTag("organizer_insert_start_button"),
+            ) {
+              Text("+ Start")
+            }
+            TextButton(
+              onClick = { onInsertImageAt(pages.size) },
+              modifier = Modifier.weight(1f).testTag("organizer_insert_end_button"),
+            ) {
+              Text("+ End")
+            }
+          }
+        }
 
         LazyColumn(
           modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
@@ -102,8 +154,8 @@ fun PageOrganizerDialog(
           itemsIndexed(pages, key = { _, p -> p.id }) { idx, page ->
             val label =
               when {
-                page.isBlankPage -> "Blank Page (New)"
-                page.isImagePage -> "Image Page (New)"
+                page.isBlankPage -> "Blank Page"
+                page.isImagePage -> "Image Page"
                 else -> "Original Page ${(page.originalPageIndex ?: 0) + 1}"
               }
             Surface(
@@ -116,7 +168,7 @@ fun PageOrganizerDialog(
                 onSelectPage(idx)
                 onDismiss()
               },
-              modifier = Modifier.animateItem(),
+              modifier = Modifier.animateItem().testTag("organizer_page_item_$idx"),
             ) {
               Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -129,7 +181,7 @@ fun PageOrganizerDialog(
                 ) {
                   Text("Page ${idx + 1}", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
                   PocketStatusPill(
-                    text = "${page.rotationDeltaDegrees}° • ${page.layers.size} edits",
+                    text = "${page.rotationDeltaDegrees}° • ${page.layers.size + page.textEdits.size} edits",
                     containerColor = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -143,36 +195,62 @@ fun PageOrganizerDialog(
                   modifier = Modifier.fillMaxWidth(),
                   horizontalArrangement = Arrangement.End,
                 ) {
-                  PocketBounceIconButton(onClick = { onRotatePage(idx) }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate page", modifier = Modifier.size(20.dp))
+                  PocketBounceIconButton(onClick = { onRotatePage(idx) }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate page", modifier = Modifier.size(19.dp))
                   }
                   PocketBounceIconButton(
                     enabled = idx > 0,
                     onClick = { onMovePage(idx, idx - 1) },
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(44.dp),
                   ) {
-                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(19.dp))
                   }
                   PocketBounceIconButton(
                     enabled = idx < pages.lastIndex,
                     onClick = { onMovePage(idx, idx + 1) },
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(44.dp),
                   ) {
-                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(19.dp))
                   }
-                  PocketBounceIconButton(onClick = { onDuplicatePage(idx) }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate page", modifier = Modifier.size(20.dp))
+                  if (onInsertImageAt != null) {
+                    PocketBounceIconButton(
+                      onClick = { onInsertImageAt(idx + 1) },
+                      modifier = Modifier.size(44.dp),
+                    ) {
+                      Icon(
+                        Icons.Rounded.AddPhotoAlternate,
+                        contentDescription = "Insert image after page",
+                        modifier = Modifier.size(19.dp),
+                      )
+                    }
+                  }
+                  if (onReplacePageWithImage != null) {
+                    PocketBounceIconButton(
+                      onClick = { onReplacePageWithImage(idx) },
+                      modifier = Modifier.size(44.dp),
+                    ) {
+                      Text(
+                        "Rep",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                      )
+                    }
+                  }
+                  PocketBounceIconButton(onClick = { onDuplicatePage(idx) }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate page", modifier = Modifier.size(19.dp))
                   }
                   PocketBounceIconButton(
                     enabled = pages.size > 1,
-                    onClick = { onDeletePage(idx) },
-                    modifier = Modifier.size(48.dp),
+                    onClick = { pendingDeleteIndex = idx },
+                    modifier = Modifier.size(44.dp),
                   ) {
                     Icon(
                       Icons.Rounded.Delete,
                       contentDescription = "Delete page",
-                      tint = if (pages.size > 1) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                      modifier = Modifier.size(20.dp),
+                      tint =
+                        if (pages.size > 1) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                      modifier = Modifier.size(19.dp),
                     )
                   }
                 }
@@ -273,7 +351,10 @@ fun FinalPreviewAndSaveDialog(
     modifier = Modifier.testTag("final_preview_save_dialog"),
     title = { Text("Final Document Preview", fontWeight = FontWeight.Bold) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         Text(
           "$totalPages page(s) • $totalEdits edit layer(s)" +
             if (hasRedactions) " • Redactions flattened" else "",
@@ -283,7 +364,7 @@ fun FinalPreviewAndSaveDialog(
 
         if (previewBitmaps.isNotEmpty()) {
           LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+            modifier = Modifier.fillMaxWidth().height(190.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             itemsIndexed(previewBitmaps) { idx, bmp ->

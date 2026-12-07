@@ -1,11 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,7 +27,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FolderCopy
 import androidx.compose.material.icons.filled.FontDownload
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
@@ -50,12 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,10 +62,8 @@ import com.example.ads.ConsentUiState
 import com.example.ads.FeatureQuotaSnapshot
 import com.example.ads.RewardBalances
 import com.example.ads.RewardType
-import com.example.data.RewardTransactionEntity
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.AppFontStyle
-import com.example.perf.PocketDateFormatters
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.PocketActionButton
 import com.example.ui.theme.PocketOutlinedActionButton
@@ -90,7 +76,6 @@ import com.example.ui.theme.SketchStickerBadge
 @Composable
 fun RewardCenterScreen(
   balances: RewardBalances,
-  transactions: List<RewardTransactionEntity>,
   adLoadState: AdLoadState,
   consentState: ConsentUiState,
   onRequestUnlock: (RewardType) -> Unit,
@@ -106,8 +91,6 @@ fun RewardCenterScreen(
   onSelectOrUnlockFont: (AppFontStyle) -> Unit = {},
   dailyQuotas: List<FeatureQuotaSnapshot> = emptyList(),
 ) {
-  var showHistoryExpanded by remember { mutableStateOf(true) }
-
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 680.dp).testTag("reward_center_list"),
@@ -300,73 +283,7 @@ fun RewardCenterScreen(
         )
       }
 
-      // 8. Reward History Section
-      item {
-        SketchCard(
-          seed = 61,
-          modifier =
-            Modifier.fillMaxWidth()
-              .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)),
-          containerColor = MaterialTheme.colorScheme.surface,
-        ) {
-          Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Icon(
-                  Icons.Filled.History,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                  text = "Reward History (${transactions.size})",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.SemiBold,
-                )
-              }
-              TextButton(
-                onClick = { showHistoryExpanded = !showHistoryExpanded },
-                modifier = Modifier.testTag("toggle_reward_history_button"),
-              ) {
-                Text(if (showHistoryExpanded) "Hide" else "Show")
-              }
-            }
-
-            AnimatedVisibility(
-              visible = showHistoryExpanded,
-              enter = fadeIn(),
-              exit = fadeOut(),
-            ) {
-              if (transactions.isEmpty()) {
-                Text(
-                  text =
-                    "No rewarded transactions yet. Verified theme, font & credit unlocks appear here.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(top = 8.dp),
-                )
-              } else {
-                Column(
-                  modifier = Modifier.padding(top = 10.dp),
-                  verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  transactions.take(20).forEach { tx ->
-                    RewardTransactionRow(tx = tx)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // 9. Consent, Privacy & Compliance Card
+      // 8. Consent, Privacy & Compliance Card
       item {
         PrivacyAndConsentCard(
           consentState = consentState,
@@ -1036,50 +953,6 @@ private fun RewardOfferCard(
           modifier = Modifier.testTag("unlock_reward_button_${rewardType.id}"),
         )
       }
-    }
-  }
-}
-
-@Composable
-private fun RewardTransactionRow(tx: RewardTransactionEntity) {
-  val dateStr =
-    remember(tx.grantedAtEpochMs) {
-      PocketDateFormatters.formatTransactionDate(tx.grantedAtEpochMs)
-    }
-  Surface(
-    shape = MaterialTheme.shapes.small,
-    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-    modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Icon(
-        Icons.Filled.Verified,
-        contentDescription = "Verified reward",
-        tint = EmeraldSuccess,
-        modifier = Modifier.size(20.dp),
-      )
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-          text = tx.rewardTitle,
-          style = MaterialTheme.typography.bodyMedium,
-          fontWeight = FontWeight.Medium,
-        )
-        Text(
-          text = "$dateStr • ${if (tx.isTestMode) "TEST" else "LIVE"} • ${tx.transactionId.take(8)}",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      Text(
-        text = "+${tx.deltaAmount}",
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.Bold,
-        color = EmeraldSuccess,
-      )
     }
   }
 }

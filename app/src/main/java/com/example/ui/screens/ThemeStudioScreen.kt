@@ -21,10 +21,16 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -197,9 +203,11 @@ fun ThemeStudioScreen(
 
   Scaffold(
     containerColor = Color.Transparent,
+    contentWindowInsets = WindowInsets.safeDrawing,
     topBar = {
       Column {
         TopAppBar(
+          windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
           colors =
             TopAppBarDefaults.topAppBarColors(
               containerColor = Color.Transparent,
@@ -239,7 +247,9 @@ fun ThemeStudioScreen(
       modifier =
         Modifier.fillMaxSize()
           .pocketThemedBackground()
-          .padding(innerPadding),
+          .padding(innerPadding)
+          .consumeWindowInsets(innerPadding)
+          .imePadding(),
       contentAlignment = Alignment.TopCenter,
     ) {
       LazyColumn(
@@ -309,11 +319,6 @@ fun ThemeStudioScreen(
                 fontWeight = FontWeight.Bold,
               )
             }
-            Text(
-              text = "Tap any theme to inspect its complete surfaces, borders, buttons, and atmosphere live above before applying.",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
           }
         }
 
@@ -622,7 +627,7 @@ private fun LiveThemePreviewStage(
                       overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                      text = "12 pages • Offline ready",
+                      text = "12 pages",
                       style = MaterialTheme.typography.labelSmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -649,13 +654,13 @@ private fun LiveThemePreviewStage(
                 ) {
                   PocketActionButton(
                     onClick = onApply,
-                    text = "Primary",
+                    text = "Open",
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                   )
                   PocketOutlinedActionButton(
                     onClick = onTogglePreviewPolarity,
-                    text = "Outline",
+                    text = "Preview",
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                   )
@@ -748,30 +753,11 @@ private fun BuiltInThemeEditionCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Text(
-              text = theme.displayName,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-            )
-            if (theme == SketchColorTheme.SUMI_INK) {
-              Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-              ) {
-                Text(
-                  text = "DEFAULT",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-              }
-            }
-          }
+          Text(
+            text = theme.displayName,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+          )
           Text(
             text = "${theme.atmosphereTag} • ${theme.motionTag}",
             style = MaterialTheme.typography.labelMedium,
@@ -862,13 +848,13 @@ private fun BackgroundStudioSection(
   val presetBgColors =
     listOf(
       "#141311" to "Sumi",
-      "#F8F6F0" to "Cotton",
+      "#F8FAFC" to "Alabaster",
       "#F3F6EF" to "Sage",
-      "#FAF3E8" to "Parchment",
-      "#11151E" to "Museum",
-      "#0B203B" to "Cyanotype",
+      "#FAF8F4" to "Ivory",
+      "#0B0E14" to "Obsidian",
+      "#0A111E" to "Sapphire",
       "#1D4ED8" to "Cobalt",
-      "#B44329" to "Terracotta",
+      "#9E3B2B" to "Burgundy",
     )
 
   SketchCard(seed = 73, modifier = Modifier.fillMaxWidth()) {
@@ -1045,7 +1031,7 @@ private fun CustomThemeImportCard(
       }
 
       Text(
-        text = "Import a validated Pocket PDF JSON theme (${CustomAppThemeSpec.SCHEMA_V1}) from files, preview it live, and save it for reuse.",
+        text = "Import a custom JSON theme file, preview it live, and save it for reuse.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -1163,7 +1149,7 @@ private fun ImportCandidateBanner(
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = candidate.description.ifBlank { "Validated ${candidate.schema} palette" },
+          text = candidate.description.ifBlank { "Custom theme palette" },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1236,7 +1222,7 @@ private fun SavedCustomThemeCard(
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = spec.description.ifBlank { spec.cardStyle },
+          text = spec.description.ifBlank { "Custom theme" },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
@@ -1271,9 +1257,9 @@ private fun SavedCustomThemeCard(
 private fun cardStyleLabel(mode: ThemeCardBorderMode): String =
   when (mode) {
     ThemeCardBorderMode.SUMI_WASH -> "Washi Wash"
-    ThemeCardBorderMode.BAUHAUS_GRID -> "Bauhaus Offset"
+    ThemeCardBorderMode.BAUHAUS_GRID -> "Gallery Hairline"
     ThemeCardBorderMode.BOTANICAL_FOLIO -> "Herbarium Folio"
-    ThemeCardBorderMode.HAND_INKED_SKETCH -> "Hand-Inked Paper"
-    ThemeCardBorderMode.GOUACHE_FRAME -> "Gallery Mat Frame"
-    ThemeCardBorderMode.CYANOTYPE_PLATE -> "Cyanotype Plate"
+    ThemeCardBorderMode.HAND_INKED_SKETCH -> "Warm Linen"
+    ThemeCardBorderMode.GOUACHE_FRAME -> "Obsidian Glass"
+    ThemeCardBorderMode.CYANOTYPE_PLATE -> "Sapphire Slate"
   }

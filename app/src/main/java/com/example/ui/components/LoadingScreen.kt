@@ -109,8 +109,8 @@ fun LoadingScreen(
 
   val identity = LocalPocketThemeIdentity.current
   val isDark = identity.isDark
-  val isSketchStyle = identity.cardBorderMode == ThemeCardBorderMode.HAND_INKED_SKETCH
-  val isPlateStyle = identity.cardBorderMode == ThemeCardBorderMode.CYANOTYPE_PLATE
+  val isSketchStyle = false
+  val isPlateStyle = false
   val inkColor = MaterialTheme.colorScheme.outline
   val primaryColor = MaterialTheme.colorScheme.primary
   val secondaryColor = MaterialTheme.colorScheme.secondary
@@ -484,23 +484,6 @@ fun LoadingScreen(
             textAlign = TextAlign.Center,
           )
         }
-      }
-
-      Spacer(modifier = Modifier.height(8.dp))
-
-      SketchStickerBadge(
-        modifier = Modifier.padding(bottom = 4.dp),
-        containerColor = surfaceColor,
-        strokeColor = inkColor.copy(alpha = 0.8f),
-        seed = 41,
-      ) {
-        Text(
-          text = "POCKET PDF • ${identity.displayName.uppercase()}",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-        )
       }
     }
   }

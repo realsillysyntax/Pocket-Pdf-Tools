@@ -287,7 +287,11 @@ class PerformanceOptimizationTest {
 
     val migratedDb =
       Room.databaseBuilder(context, PocketPdfDatabase::class.java, dbName)
-        .addMigrations(PocketPdfDatabase.MIGRATION_1_2)
+        .addMigrations(
+          PocketPdfDatabase.MIGRATION_1_2,
+          PocketPdfDatabase.MIGRATION_2_3,
+          PocketPdfDatabase.MIGRATION_3_4,
+        )
         .allowMainThreadQueries()
         .build()
     try {
@@ -397,5 +401,18 @@ class PerformanceOptimizationTest {
       )
     assertEquals(AdConfigValidation.Valid, testValidation)
     assertEquals(AdConfigValidation.Valid, AdConfig.validateConfiguration())
+  }
+
+  @OptIn(coil.annotation.ExperimentalCoilApi::class)
+  @Test
+  fun `PocketPdfApplication builds bounded Coil ImageLoader and handles trimMemory safely`() {
+    val app = ApplicationProvider.getApplicationContext<PocketPdfApplication>()
+    val loader = app.newImageLoader()
+    assertNotNull(loader.memoryCache)
+    assertNotNull(loader.diskCache)
+    assertTrue((loader.diskCache?.maxSize ?: 0L) <= 16L * 1024L * 1024L)
+    @Suppress("DEPRECATION")
+    app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+    app.onLowMemory()
   }
 }

@@ -1,10 +1,13 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
@@ -12,6 +15,9 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -36,14 +42,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +79,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,14 +107,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.notifications.NotificationDeepLink
+import com.example.notifications.NotificationDestinationType
+import com.example.notifications.NotificationIntentContract
+import com.example.notifications.NotificationPermissionHelper
 import com.example.ui.PocketPdfViewModel
 import com.example.ui.ViewerLaunchMode
 import com.example.ui.components.AdDisplayResultDialog
 import com.example.ui.components.LoadingScreen
 import com.example.ui.components.MinimalProcessingOverlay
+import com.example.ui.components.NotificationPermissionExplanationDialog
+import com.example.ui.components.NotificationSettingsDialog
 import com.example.ui.components.PrivacyDisclosureDialog
 import com.example.ui.components.RewardUnlockConfirmationDialog
 import com.example.ui.components.SettingsAndLanguageDialog
+import com.example.ui.components.StorageAccessPermissionDialog
 import com.example.ui.components.ToolResultDialog
 import com.example.ui.components.rememberToolLauncherController
 import com.example.pdf.PdfPrintHelper
@@ -112,17 +131,21 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import com.example.document.DocumentFormat
 import com.example.ui.screens.AiSmartSignatureScreen
 import com.example.ui.screens.FilesScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ImageToPdfStudioScreen
+import com.example.ui.screens.NotificationCenterScreen
 import com.example.ui.screens.PdfViewerScreen
 import com.example.ui.screens.PhotoToTextScreen
 import com.example.ui.screens.RewardsCenterScreen
 import com.example.ui.screens.ThemeStudioScreen
 import com.example.ui.screens.ToolWorkspaceScreen
 import com.example.ui.screens.ToolsScreen
+import com.example.ui.screens.WhatsNewChangelogScreen
 import com.example.ui.screens.bookmaker.BookMakerStudioFlow
+import com.example.ui.screens.document.UniversalDocumentViewerScreen
 import com.example.ui.screens.editpdf.EditPdfViewModel
 import com.example.ui.screens.editpdf.EditPdfWorkspaceScreen
 import com.example.ui.theme.LocalAppStrings
@@ -142,6 +165,9 @@ import com.google.android.ump.ConsentInformation
 import com.google.android.ump.ConsentRequestParameters
 import com.google.android.ump.UserMessagingPlatform
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 
 @Serializable data object HomeRoute
@@ -152,7 +178,10 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object RewardCenterRoute
 
-@Serializable data object ImageToPdfRoute
+@Serializable
+data class ImageToPdfRoute(
+  val projectId: String? = null,
+)
 
 @Serializable data object ToolWorkspaceRoute
 
@@ -171,6 +200,11 @@ data class PdfViewerRoute(
 )
 
 @Serializable
+data class UniversalDocRoute(
+  val docId: Long,
+)
+
+@Serializable
 data class EditPdfRoute(
   val sourceUriString: String? = null,
   val managedPdfId: Long? = null,
@@ -179,6 +213,13 @@ data class EditPdfRoute(
 @Serializable data object BookMakerRoute
 
 @Serializable data object ThemeStudioRoute
+
+@Serializable data object NotificationCenterRoute
+
+@Serializable
+data class WhatsNewRoute(
+  val targetVersionCode: Int? = null,
+)
 
 class MainActivity : ComponentActivity() {
   private val viewModel: PocketPdfViewModel by viewModels {
@@ -189,19 +230,30 @@ class MainActivity : ComponentActivity() {
   private val isMobileAdsInitializeCalled = AtomicBoolean(false)
   private lateinit var playUpdateManager: PlayInAppUpdateManager
   private lateinit var inAppUpdateLauncher: ActivityResultLauncher<IntentSenderRequest>
+  private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
+  private lateinit var storageTreePermissionLauncher: ActivityResultLauncher<Uri?>
+  private val _pendingNotificationDeepLink = MutableStateFlow<NotificationDeepLink?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     configureAppCheck(this, intent)
     enableEdgeToEdge()
 
-    playUpdateManager = PlayInAppUpdateManager(this)
+    val app = application as PocketPdfApplication
+    playUpdateManager = PlayInAppUpdateManager(this, notificationManager = app.notificationManager)
     inAppUpdateLauncher =
       registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         playUpdateManager.onActivityUpdateResult(result.resultCode)
       }
+    notificationPermissionLauncher =
+      registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        viewModel.onSystemNotificationPermissionResult(granted)
+      }
+    storageTreePermissionLauncher =
+      registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        viewModel.onStorageTreePermissionResult(treeUri)
+      }
 
-    val app = application as PocketPdfApplication
     lifecycle.addObserver(app.rewardedAdManager)
 
     // Defer UMP consent, Mobile Ads init, and Play In-App Updates check until after the first
@@ -215,6 +267,7 @@ class MainActivity : ComponentActivity() {
 
     // Handle PDF opened from Android File Manager, Downloads, Email, Browser, or Share sheet
     handleIncomingPdfIntent(intent)
+    handleNotificationDeepLinkIntent(intent)
 
     setContent {
       val darkOverride by viewModel.isDarkModeOverride.collectAsStateWithLifecycle()
@@ -225,6 +278,24 @@ class MainActivity : ComponentActivity() {
       val activeFont by viewModel.activeFont.collectAsStateWithLifecycle()
       val isInitialLoading by viewModel.isInitialLoading.collectAsStateWithLifecycle()
       val isDarkTheme = darkOverride ?: (activeCustomTheme?.isDark ?: activeTheme.defaultDarkMode)
+
+      // Keep system status/navigation bar contrast and transparency synced with Pocket PDF's
+      // active dark/light theme across Android 15+ edge-to-edge and legacy versions.
+      DisposableEffect(isDarkTheme) {
+        enableEdgeToEdge(
+          statusBarStyle =
+            SystemBarStyle.auto(
+              lightScrim = AndroidColor.TRANSPARENT,
+              darkScrim = AndroidColor.TRANSPARENT,
+            ) { isDarkTheme },
+          navigationBarStyle =
+            SystemBarStyle.auto(
+              lightScrim = AndroidColor.TRANSPARENT,
+              darkScrim = AndroidColor.TRANSPARENT,
+            ) { isDarkTheme },
+        )
+        onDispose {}
+      }
 
       PocketPdfTheme(
         darkTheme = isDarkTheme,
@@ -253,6 +324,10 @@ class MainActivity : ComponentActivity() {
               isDarkTheme = isDarkTheme,
               playUpdateManager = playUpdateManager,
               inAppUpdateLauncher = inAppUpdateLauncher,
+              pendingNotificationDeepLinkFlow = _pendingNotificationDeepLink.asStateFlow(),
+              onConsumePendingDeepLink = { _pendingNotificationDeepLink.value = null },
+              onRequestSystemNotificationPermission = ::requestSystemPostNotificationsPermission,
+              onRequestSystemStorageAccess = ::requestSystemStorageAccessPermission,
             )
           }
         }
@@ -278,18 +353,54 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     handleIncomingPdfIntent(intent)
+    handleNotificationDeepLinkIntent(intent)
+  }
+
+  private fun handleNotificationDeepLinkIntent(intent: Intent?) {
+    val parsed = NotificationIntentContract.parseIntent(intent) ?: return
+    _pendingNotificationDeepLink.value = parsed
+    NotificationIntentContract.clearExtras(intent)
+  }
+
+  private fun requestSystemPostNotificationsPermission() {
+    if (NotificationPermissionHelper.canPostSystemNotifications(this)) {
+      // Already granted — preserve existing grant without re-prompting.
+      viewModel.dismissNotificationPermissionPrompt(userDeclined = false)
+      return
+    }
+    if (NotificationPermissionHelper.requiresRuntimePermission()) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+      viewModel.onSystemNotificationPermissionResult(
+        NotificationPermissionHelper.areOsNotificationsEnabled(this)
+      )
+    }
+  }
+
+  private fun requestSystemStorageAccessPermission() {
+    if (viewModel.refreshStorageAccessStatus().hasStoragePermission) {
+      // Already exists — preserve existing granted folder permission without overwriting.
+      viewModel.requestStorageAccessPromptManually()
+      return
+    }
+    storageTreePermissionLauncher.launch(null)
   }
 
   private fun handleIncomingPdfIntent(intent: Intent?) {
     if (intent == null) return
-    val uri: Uri? =
+    val uris: List<Uri> =
       when (intent.action) {
-        Intent.ACTION_VIEW -> intent.data
-        Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-        else -> null
+        Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+        Intent.ACTION_SEND ->
+          listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE ->
+          IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            .orEmpty()
+            .filterNotNull()
+        else -> emptyList()
       }
-    if (uri != null) {
-      viewModel.openExternalPdfUri(uri)
+    if (uris.isNotEmpty()) {
+      viewModel.openExternalDocumentUris(uris)
     }
   }
 
@@ -374,11 +485,16 @@ private fun PocketPdfRootApp(
   isDarkTheme: Boolean,
   playUpdateManager: PlayInAppUpdateManager,
   inAppUpdateLauncher: ActivityResultLauncher<IntentSenderRequest>,
+  pendingNotificationDeepLinkFlow: StateFlow<NotificationDeepLink?>,
+  onConsumePendingDeepLink: () -> Unit,
+  onRequestSystemNotificationPermission: () -> Unit,
+  onRequestSystemStorageAccess: () -> Unit,
 ) {
   val strings = LocalAppStrings.current
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
   val currentDest = backStackEntry?.destination
+  val lifecycleOwner = LocalLifecycleOwner.current
 
   val isHomeRoute = currentDest?.hasRoute<HomeRoute>() == true || currentDest == null
   val isFilesRoute = currentDest?.hasRoute<FilesRoute>() == true
@@ -392,8 +508,89 @@ private fun PocketPdfRootApp(
   val busyMessage by viewModel.busyMessage.collectAsStateWithLifecycle()
   val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
   val pendingViewerNav by viewModel.pendingViewerNav.collectAsStateWithLifecycle()
+  val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+  val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+  val notificationSettings by viewModel.notificationSettings.collectAsStateWithLifecycle()
+  val showNotificationPermissionPrompt by
+    viewModel.showNotificationPermissionPrompt.collectAsStateWithLifecycle()
+  val storageAccessStatus by viewModel.storageAccessStatus.collectAsStateWithLifecycle()
+  val pendingNotificationDeepLink by
+    pendingNotificationDeepLinkFlow.collectAsStateWithLifecycle()
 
   var showSettingsDialog by remember { mutableStateOf(false) }
+  var showNotificationSettingsDialog by remember { mutableStateOf(false) }
+  var notificationPermissionStatus by remember {
+    mutableStateOf(viewModel.getNotificationPermissionStatus())
+  }
+
+  DisposableEffect(lifecycleOwner, showNotificationPermissionPrompt, notificationSettings) {
+    notificationPermissionStatus = viewModel.getNotificationPermissionStatus()
+    viewModel.refreshStorageAccessStatus()
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        notificationPermissionStatus = viewModel.getNotificationPermissionStatus()
+        viewModel.refreshStorageAccessStatus()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  fun openNotificationDestination(link: NotificationDeepLink) {
+    if (link.notificationId > 0L) {
+      viewModel.markNotificationRead(link.notificationId)
+    }
+    when (link.destinationType) {
+      NotificationDestinationType.DOCUMENT_VIEWER -> {
+        val id = link.pdfId
+        if (id != null && id > 0L) {
+          navController.navigate(UniversalDocRoute(id)) { launchSingleTop = true }
+        } else {
+          navController.navigate(FilesRoute) { launchSingleTop = true }
+        }
+      }
+      NotificationDestinationType.PDF_VIEWER -> {
+        val id = link.pdfId
+        if (id != null && id > 0L) {
+          val doc = pdfs.firstOrNull { it.id == id }
+          if (doc != null && !DocumentFormat.fromManagedEntity(doc).isPdf) {
+            navController.navigate(UniversalDocRoute(id)) { launchSingleTop = true }
+          } else {
+            navController.navigate(PdfViewerRoute(id, ViewerLaunchMode.VIEW.name)) {
+              launchSingleTop = true
+            }
+          }
+        } else {
+          navController.navigate(FilesRoute) { launchSingleTop = true }
+        }
+      }
+      NotificationDestinationType.PHOTO_OCR -> {
+        navController.navigate(PhotoToTextRoute) { launchSingleTop = true }
+      }
+      NotificationDestinationType.REWARD_CENTER -> {
+        navController.navigate(RewardCenterRoute) { launchSingleTop = true }
+      }
+      NotificationDestinationType.TOOLS -> {
+        navController.navigate(ToolsRoute) { launchSingleTop = true }
+      }
+      NotificationDestinationType.FILES -> {
+        navController.navigate(FilesRoute) { launchSingleTop = true }
+      }
+      NotificationDestinationType.HOME_UPDATE -> {
+        navController.navigate(HomeRoute) {
+          popUpTo<HomeRoute> { inclusive = false }
+          launchSingleTop = true
+        }
+        playUpdateManager.checkForUpdates(
+          activityResultLauncher = inAppUpdateLauncher,
+          forceUserInitiated = true,
+        )
+      }
+      NotificationDestinationType.NOTIFICATION_CENTER -> {
+        navController.navigate(NotificationCenterRoute) { launchSingleTop = true }
+      }
+    }
+  }
 
   val toolController =
     rememberToolLauncherController(
@@ -407,7 +604,7 @@ private fun PocketPdfRootApp(
         navController.navigate(PdfViewerRoute(id, mode.name)) { launchSingleTop = true }
       },
       onOpenImageToPdfStudio = {
-        navController.navigate(ImageToPdfRoute) { launchSingleTop = true }
+        navController.navigate(ImageToPdfRoute()) { launchSingleTop = true }
       },
       onOpenDirectWorkspace = {
         navController.navigate(ToolWorkspaceRoute) { launchSingleTop = true }
@@ -423,12 +620,25 @@ private fun PocketPdfRootApp(
       onOpenBookMaker = {
         navController.navigate(BookMakerRoute) { launchSingleTop = true }
       },
+      onOpenUniversalViewer = { docId ->
+        navController.navigate(UniversalDocRoute(docId)) { launchSingleTop = true }
+      },
     )
+
+  LaunchedEffect(pendingNotificationDeepLink) {
+    val link = pendingNotificationDeepLink ?: return@LaunchedEffect
+    onConsumePendingDeepLink()
+    openNotificationDestination(link)
+  }
 
   LaunchedEffect(pendingViewerNav) {
     val nav = pendingViewerNav ?: return@LaunchedEffect
     viewModel.consumePendingViewerNav()
-    navController.navigate(PdfViewerRoute(nav.pdfId, nav.mode.name)) { launchSingleTop = true }
+    if (nav.isUniversalDocument) {
+      navController.navigate(UniversalDocRoute(nav.pdfId)) { launchSingleTop = true }
+    } else {
+      navController.navigate(PdfViewerRoute(nav.pdfId, nav.mode.name)) { launchSingleTop = true }
+    }
   }
 
   // Voluntary rewarded ads only: never trigger automatic or forced post-task ads.
@@ -449,14 +659,31 @@ private fun PocketPdfRootApp(
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val useNavRail = maxWidth >= 600.dp
+    // Only top-level tabs and RewardsCenter use the root Scaffold chrome; sub-screens manage their
+    // own Scaffold/WindowInsets so top bars, bottom toolbars, and fullscreen canvases draw edge-to-edge.
+    val ownsChromeInRoot = isPrimaryTabRoute || isRewardRoute
 
     Scaffold(
       modifier = Modifier.fillMaxSize(),
-      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+      contentWindowInsets = if (ownsChromeInRoot) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
+      snackbarHost = {
+        SnackbarHost(
+          hostState = snackbarHostState,
+          modifier =
+            if (!ownsChromeInRoot) {
+              Modifier.windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+              )
+            } else {
+              Modifier
+            },
+        )
+      },
       topBar = {
         if (isRewardRoute) {
           Column {
             TopAppBar(
+              windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
               colors =
                 TopAppBarDefaults.topAppBarColors(
                   containerColor = MaterialTheme.colorScheme.surface,
@@ -508,12 +735,17 @@ private fun PocketPdfRootApp(
         modifier =
           Modifier.fillMaxSize()
             .pocketThemedBackground()
-            .padding(innerPadding)
-            .consumeWindowInsets(innerPadding)
+            .let { mod ->
+              if (ownsChromeInRoot) mod.padding(innerPadding).consumeWindowInsets(innerPadding)
+              else mod
+            }
       ) {
         Row(modifier = Modifier.fillMaxSize()) {
           if (isPrimaryTabRoute && useNavRail) {
-            NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+            NavigationRail(
+              containerColor = MaterialTheme.colorScheme.surface,
+              windowInsets = WindowInsets(0, 0, 0, 0),
+            ) {
               NavigationRailItem(
                 selected = isHomeRoute,
                 onClick = {
@@ -583,7 +815,14 @@ private fun PocketPdfRootApp(
                   renderThumbnail = viewModel::renderThumbnail,
                   checkEncrypted = viewModel::isPdfEncrypted,
                   onOpenPdf = { id ->
-                    navController.navigate(PdfViewerRoute(id, ViewerLaunchMode.VIEW.name))
+                    val doc = pdfs.firstOrNull { it.id == id }
+                    if (doc != null && !DocumentFormat.fromManagedEntity(doc).isPdf) {
+                      navController.navigate(UniversalDocRoute(id)) { launchSingleTop = true }
+                    } else {
+                      navController.navigate(PdfViewerRoute(id, ViewerLaunchMode.VIEW.name)) {
+                        launchSingleTop = true
+                      }
+                    }
                   },
                   onOpenSettings = { showSettingsDialog = true },
                   onOpenRewards = {
@@ -602,6 +841,17 @@ private fun PocketPdfRootApp(
                   onMergeSelected = viewModel::mergePdfs,
                   onDeleteSelected = viewModel::deleteSelectedPdfs,
                   onDeletePdf = viewModel::deletePdf,
+                  unreadNotificationCount = unreadNotificationCount,
+                  onOpenNotifications = {
+                    navController.navigate(NotificationCenterRoute) { launchSingleTop = true }
+                  },
+                  onToggleFavorite = viewModel::toggleFavorite,
+                  onConvertToPdf = { doc -> viewModel.convertDocumentToPdf(doc, backgroundIfLarge = true) },
+                  onViewUpdateChangelog = { ver ->
+                    navController.navigate(WhatsNewRoute(targetVersionCode = ver)) {
+                      launchSingleTop = true
+                    }
+                  },
                 )
               }
 
@@ -612,12 +862,53 @@ private fun PocketPdfRootApp(
                   renderThumbnail = viewModel::renderThumbnail,
                   checkEncrypted = viewModel::isPdfEncrypted,
                   onOpenPdf = { id ->
-                    navController.navigate(PdfViewerRoute(id, ViewerLaunchMode.VIEW.name))
+                    val doc = pdfs.firstOrNull { it.id == id }
+                    if (doc != null && !DocumentFormat.fromManagedEntity(doc).isPdf) {
+                      navController.navigate(UniversalDocRoute(id)) { launchSingleTop = true }
+                    } else {
+                      navController.navigate(PdfViewerRoute(id, ViewerLaunchMode.VIEW.name)) {
+                        launchSingleTop = true
+                      }
+                    }
                   },
                   onOpenSettings = { showSettingsDialog = true },
                   onMergeSelected = viewModel::mergePdfs,
                   onDeleteSelected = viewModel::deleteSelectedPdfs,
                   onDeletePdf = viewModel::deletePdf,
+                  unreadNotificationCount = unreadNotificationCount,
+                  onOpenNotifications = {
+                    navController.navigate(NotificationCenterRoute) { launchSingleTop = true }
+                  },
+                  storageAccessStatus = storageAccessStatus,
+                  onRequestStorageAccess = viewModel::requestStorageAccessPromptManually,
+                  onSyncConnectedFolder = viewModel::importFromConnectedStorageFolder,
+                  onToggleFavorite = viewModel::toggleFavorite,
+                  onConvertToPdf = { doc -> viewModel.convertDocumentToPdf(doc, backgroundIfLarge = true) },
+                )
+              }
+
+              composable<NotificationCenterRoute> {
+                NotificationCenterScreen(
+                  notifications = notifications,
+                  unreadCount = unreadNotificationCount,
+                  permissionStatus = notificationPermissionStatus,
+                  onBack = { navController.popBackStack() },
+                  onNotificationClick = { entity ->
+                    openNotificationDestination(
+                      NotificationDeepLink(
+                        notificationId = entity.id,
+                        destinationType = NotificationDestinationType.fromId(entity.destinationType),
+                        pdfId = entity.targetPdfId,
+                      )
+                    )
+                  },
+                  onMarkAsRead = viewModel::markNotificationRead,
+                  onMarkAllAsRead = viewModel::markAllNotificationsRead,
+                  onDeleteNotification = viewModel::deleteNotification,
+                  onClearAll = viewModel::clearAllNotifications,
+                  onOpenNotificationSettings = { showNotificationSettingsDialog = true },
+                  onRequestEnableNotifications = viewModel::requestNotificationPermissionPromptManually,
+                  onOpenAndroidNotificationSettings = viewModel::openAndroidNotificationSettings,
                 )
               }
 
@@ -653,10 +944,17 @@ private fun PocketPdfRootApp(
                 val launchMode =
                   runCatching { ViewerLaunchMode.valueOf(route.launchMode) }
                     .getOrDefault(ViewerLaunchMode.VIEW)
+                var linkedImageProject by remember(pdf?.id, pdf?.filePath) {
+                  mutableStateOf<com.example.pdf.ImageProjectRecord?>(null)
+                }
+                LaunchedEffect(pdf?.id, pdf?.filePath, pdf?.modifiedAtMs) {
+                  linkedImageProject = pdf?.let { viewModel.getImageProjectForPdf(it) }
+                }
                 PdfViewerScreen(
                   pdf = pdf,
                   renderVersion = pdf?.modifiedAtMs ?: 0L,
                   initialMode = launchMode,
+                  hasLinkedImageProject = linkedImageProject != null,
                   onBack = { navController.popBackStack() },
                   onRenderPage = { doc, pageIdx -> viewModel.renderPage(doc, pageIdx) },
                   onCheckEncrypted = viewModel::isPdfEncrypted,
@@ -667,6 +965,14 @@ private fun PocketPdfRootApp(
                       EditPdfRoute(sourceUriString = null, managedPdfId = doc.id)
                     ) { launchSingleTop = true }
                   },
+                  onReeditImageProject = { _ ->
+                    linkedImageProject?.projectId?.let { pid ->
+                      navController.navigate(ImageToPdfRoute(projectId = pid)) {
+                        launchSingleTop = true
+                      }
+                    }
+                  },
+                  onSearchPdf = viewModel::searchPdf,
                   onUnlockPdf = viewModel::unlockPdf,
                   onAddAnnotation = viewModel::addTextAnnotation,
                   onApplyDoodle = viewModel::applyDoodle,
@@ -676,6 +982,37 @@ private fun PocketPdfRootApp(
                       launchSingleTop = true
                     }
                   },
+                  onRenderCrispPage = { doc, pageIdx, widthPx ->
+                    viewModel.renderPage(doc, pageIdx, widthPx)
+                  },
+                  onApplySignatureAt = { doc, pageIdx, bmp, nx, ny, wf, rot ->
+                    viewModel.applySignature(
+                      pdf = doc,
+                      pageIndex = pageIdx,
+                      signatureBitmap = bmp,
+                      normX = nx,
+                      normY = ny,
+                      widthFraction = wf,
+                      rotationDegrees = rot,
+                    )
+                  },
+                  onExtractPageAnalysis = viewModel::extractSelectablePageAnalysis,
+                  onRecognizeScannedPageWords = viewModel::recognizeScannedPageWords,
+                )
+              }
+
+              composable<UniversalDocRoute> { entry ->
+                val route = entry.toRoute<UniversalDocRoute>()
+                val doc = pdfs.firstOrNull { it.id == route.docId }
+                UniversalDocumentViewerScreen(
+                  document = doc,
+                  onBack = { navController.popBackStack() },
+                  onMarkOpened = viewModel::markDocumentOpened,
+                  onDocumentSaved = viewModel::refreshDocumentStats,
+                  onConvertToPdf = { target -> viewModel.convertDocumentToPdf(target, backgroundIfLarge = true) },
+                  onSaveAsUri = viewModel::saveFileAsToUri,
+                  onExportModernCopy = { file, fmt -> viewModel.registerConvertedCopy(file, fmt, openAfter = true) },
+                  onOpenImageOcr = { navController.navigate(PhotoToTextRoute) { launchSingleTop = true } },
                 )
               }
 
@@ -699,24 +1036,74 @@ private fun PocketPdfRootApp(
                 }
               }
 
-              composable<ImageToPdfRoute> {
-                ImageToPdfStudioScreen(
-                  onBack = { navController.popBackStack() },
-                  onConvertToPdf = { items, settings ->
-                    viewModel.createAdvancedPdfFromImages(items, settings) {
-                      navController.popBackStack()
+              composable<ImageToPdfRoute> { entry ->
+                val route = entry.toRoute<ImageToPdfRoute>()
+                var loadedProject by remember(route.projectId) {
+                  mutableStateOf<com.example.pdf.ImageProjectRecord?>(null)
+                }
+                var isResolvingProject by remember(route.projectId) {
+                  mutableStateOf(route.projectId != null)
+                }
+                LaunchedEffect(route.projectId) {
+                  val pid = route.projectId
+                  if (pid != null) {
+                    isResolvingProject = true
+                    loadedProject = viewModel.getImageProjectById(pid)
+                    isResolvingProject = false
+                  } else {
+                    loadedProject = null
+                    isResolvingProject = false
+                  }
+                }
+                if (isResolvingProject) {
+                  LoadingScreen(
+                    message = "Restoring Image Project",
+                    subtitle = "Loading saved pages, crops, and filters…",
+                  )
+                } else {
+                  val rec = loadedProject
+                  val targetPdf =
+                    rec?.let { r ->
+                      pdfs.firstOrNull { it.id == r.managedPdfId || it.filePath == r.pdfFilePath }
                     }
-                  },
-                )
+                  ImageToPdfStudioScreen(
+                    onBack = { navController.popBackStack() },
+                    onConvertToPdf = { items, settings ->
+                      viewModel.createAdvancedPdfFromImages(items, settings) {
+                        navController.popBackStack()
+                      }
+                    },
+                    initialImages = rec?.let { viewModel.toEditableImages(it) }.orEmpty(),
+                    initialSettings = rec?.let { viewModel.toImageToPdfSettings(it) },
+                    editingProjectId = rec?.projectId,
+                    onSaveToExistingPdf =
+                      if (targetPdf != null && rec != null) {
+                        { items, settings, pid ->
+                          viewModel.createAdvancedPdfFromImages(
+                            items = items,
+                            settings = settings,
+                            existingProjectId = pid,
+                            overwriteTargetPdf = targetPdf,
+                          ) {
+                            navController.popBackStack()
+                          }
+                        }
+                      } else {
+                        null
+                      },
+                  )
+                }
               }
 
               composable<PhotoToTextRoute> {
                 PhotoToTextScreen(
                   isOnline = isOnline,
                   onBack = { navController.popBackStack() },
-                  onSaveExportedPdfToHistory = { file, _ ->
-                    viewModel.openExternalPdfUri(Uri.fromFile(file))
+                  onSaveExportedPdfToHistory = { file, fileName ->
+                    viewModel.saveExportedPdfToLibrary(file, fileName)
                   },
+                  onOcrCompleted = viewModel::notifyExternalOcrComplete,
+                  onExportCompleted = viewModel::notifyExternalExportComplete,
                 )
               }
 
@@ -781,6 +1168,24 @@ private fun PocketPdfRootApp(
                   },
                 )
               }
+
+              composable<WhatsNewRoute> { entry ->
+                val route = entry.toRoute<WhatsNewRoute>()
+                val inAppUpdateState by playUpdateManager.uiState.collectAsStateWithLifecycle()
+                WhatsNewChangelogScreen(
+                  onBack = { navController.popBackStack() },
+                  inAppUpdateState = inAppUpdateState,
+                  onStartInAppUpdate = { playUpdateManager.startUpdateFlow(inAppUpdateLauncher) },
+                  onCompleteFlexibleUpdate = { playUpdateManager.completeFlexibleUpdate() },
+                  onCheckForUpdates = {
+                    playUpdateManager.checkForUpdates(
+                      activityResultLauncher = inAppUpdateLauncher,
+                      forceUserInitiated = true,
+                    )
+                  },
+                  initialVersionCode = route.targetVersionCode,
+                )
+              }
             }
 
             androidx.compose.animation.AnimatedVisibility(
@@ -811,6 +1216,17 @@ private fun PocketPdfRootApp(
     isOnline = isOnline,
     showSettingsDialog = showSettingsDialog,
     onDismissSettings = { showSettingsDialog = false },
+    showNotificationSettingsDialog = showNotificationSettingsDialog,
+    onDismissNotificationSettings = { showNotificationSettingsDialog = false },
+    unreadNotificationCount = unreadNotificationCount,
+    notificationSettings = notificationSettings,
+    notificationPermissionStatus = notificationPermissionStatus,
+    storageAccessStatus = storageAccessStatus,
+    onOpenNotificationCenter = {
+      navController.navigate(NotificationCenterRoute) { launchSingleTop = true }
+    },
+    onRequestSystemNotificationPermission = onRequestSystemNotificationPermission,
+    onRequestSystemStorageAccess = onRequestSystemStorageAccess,
     onOpenRewardCenter = {
       navController.navigate(RewardCenterRoute) { launchSingleTop = true }
     },
@@ -819,6 +1235,9 @@ private fun PocketPdfRootApp(
         activityResultLauncher = inAppUpdateLauncher,
         forceUserInitiated = true,
       )
+    },
+    onOpenChangelog = {
+      navController.navigate(WhatsNewRoute()) { launchSingleTop = true }
     },
     onSaveExportedFileCopy = toolController.saveExportedFile,
   )
@@ -835,7 +1254,6 @@ private fun RewardCenterRouteContent(
     remember(activity) { com.example.ads.DailyAllowanceManager(activity.applicationContext) }
   val dailyQuotas by dailyAllowanceManager.snapshots.collectAsStateWithLifecycle()
   val balances by viewModel.balances.collectAsStateWithLifecycle()
-  val transactions by viewModel.transactions.collectAsStateWithLifecycle()
   val adLoadState by viewModel.adLoadState.collectAsStateWithLifecycle()
   val activeTheme by viewModel.activeTheme.collectAsStateWithLifecycle()
   val unlockedThemes by viewModel.unlockedThemes.collectAsStateWithLifecycle()
@@ -846,7 +1264,6 @@ private fun RewardCenterRouteContent(
   RewardsCenterScreen(
     balances = balances,
     dailyQuotas = dailyQuotas,
-    transactions = transactions,
     adLoadState = adLoadState,
     isOnline = isOnline,
     activeTheme = activeTheme,
@@ -903,8 +1320,18 @@ private fun MainDialogsHost(
   isOnline: Boolean,
   showSettingsDialog: Boolean,
   onDismissSettings: () -> Unit,
+  showNotificationSettingsDialog: Boolean,
+  onDismissNotificationSettings: () -> Unit,
+  unreadNotificationCount: Int,
+  notificationSettings: com.example.notifications.NotificationSettingsState,
+  notificationPermissionStatus: com.example.notifications.NotificationPermissionStatus,
+  storageAccessStatus: com.example.storage.StorageAccessStatus,
+  onOpenNotificationCenter: () -> Unit,
+  onRequestSystemNotificationPermission: () -> Unit,
+  onRequestSystemStorageAccess: () -> Unit,
   onOpenRewardCenter: () -> Unit,
   onCheckForUpdates: () -> Unit,
+  onOpenChangelog: () -> Unit,
   onSaveExportedFileCopy: (java.io.File, String) -> Unit,
 ) {
   val pendingUnlockTarget by viewModel.pendingUnlockTarget.collectAsStateWithLifecycle()
@@ -914,6 +1341,10 @@ private fun MainDialogsHost(
   val consentState by viewModel.consentState.collectAsStateWithLifecycle()
   val toolResultModal by viewModel.toolResultModal.collectAsStateWithLifecycle()
   val showOnboarding by viewModel.showOnboarding.collectAsStateWithLifecycle()
+  val showNotificationPermissionPrompt by
+    viewModel.showNotificationPermissionPrompt.collectAsStateWithLifecycle()
+  val showStoragePermissionPrompt by
+    viewModel.showStoragePermissionPrompt.collectAsStateWithLifecycle()
 
   if (showSettingsDialog) {
     SettingsAndLanguageDialog(
@@ -923,6 +1354,51 @@ private fun MainDialogsHost(
       onOpenRewardCenter = onOpenRewardCenter,
       onDismiss = onDismissSettings,
       onCheckForUpdates = onCheckForUpdates,
+      onOpenChangelog = onOpenChangelog,
+      unreadNotificationCount = unreadNotificationCount,
+      onOpenNotificationCenter = onOpenNotificationCenter,
+      notificationSettings = notificationSettings,
+      notificationPermissionStatus = notificationPermissionStatus,
+      onToggleNotificationSetting = viewModel::setNotificationSetting,
+      onRequestEnableNotifications = viewModel::requestNotificationPermissionPromptManually,
+      onOpenAndroidNotificationSettings = viewModel::openAndroidNotificationSettings,
+      storageAccessStatus = storageAccessStatus,
+      onRequestStorageAccess = viewModel::requestStorageAccessPromptManually,
+    )
+  }
+
+  if (showNotificationSettingsDialog) {
+    NotificationSettingsDialog(
+      settings = notificationSettings,
+      permissionStatus = notificationPermissionStatus,
+      onToggleSetting = viewModel::setNotificationSetting,
+      onRequestEnablePermission = viewModel::requestNotificationPermissionPromptManually,
+      onOpenAndroidSettings = viewModel::openAndroidNotificationSettings,
+      onDismiss = onDismissNotificationSettings,
+    )
+  }
+
+  if (showNotificationPermissionPrompt) {
+    NotificationPermissionExplanationDialog(
+      onEnableNotifications = {
+        viewModel.dismissNotificationPermissionPrompt(userDeclined = false)
+        onRequestSystemNotificationPermission()
+      },
+      onNotNow = {
+        viewModel.dismissNotificationPermissionPrompt(userDeclined = true)
+      },
+    )
+  }
+
+  if (showStoragePermissionPrompt) {
+    StorageAccessPermissionDialog(
+      onAllowStorageAccess = {
+        viewModel.dismissStoragePermissionPrompt(userDeclined = false)
+        onRequestSystemStorageAccess()
+      },
+      onNotNow = {
+        viewModel.dismissStoragePermissionPrompt(userDeclined = true)
+      },
     )
   }
 
@@ -978,17 +1454,21 @@ private fun PocketPdfBottomBar(
 ) {
   val inkColor = MaterialTheme.colorScheme.outline
   Box(
-    modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars),
+    modifier = Modifier.fillMaxWidth(),
     contentAlignment = Alignment.BottomCenter,
   ) {
     Surface(
       color = MaterialTheme.colorScheme.surface,
-      modifier = Modifier.fillMaxWidth().height(64.dp),
+      modifier = Modifier.fillMaxWidth(),
     ) {
       Column {
         SketchDivider(seed = 11)
         Row(
-          modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(64.dp)
+              .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+              .padding(horizontal = 24.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -1010,6 +1490,7 @@ private fun PocketPdfBottomBar(
             modifier = Modifier.weight(1f),
           )
         }
+        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
       }
     }
 
@@ -1031,75 +1512,13 @@ private fun PocketPdfBottomBar(
           .size(58.dp)
           .pocketPressScale(fabInteraction, pressedScale = 0.92f, reducedMotion = reducedMotion)
           .drawBehind {
-            if (identity.fabIsWobbly) {
-              val offsetPx = 2.5.dp.toPx()
-              val d = size.width - offsetPx
-              val shadow =
-                buildSketchRectPath(
-                  width = d,
-                  height = d,
-                  cornerRadiusPx = d * 0.5f,
-                  wobblePx = 1.4.dp.toPx(),
-                  seed = 31,
-                  offsetX = offsetPx,
-                  offsetY = offsetPx,
-                )
-              drawPath(shadow, color = inkColor.copy(alpha = 0.85f))
-              val circle =
-                buildSketchRectPath(
-                  width = d,
-                  height = d,
-                  cornerRadiusPx = d * 0.5f,
-                  wobblePx = 1.4.dp.toPx(),
-                  seed = 37,
-                )
-              drawPath(circle, color = identity.fabContainerColor)
-              drawPath(
-                circle,
-                color = identity.fabBorderColor,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-              )
-            } else if (identity.cardBorderMode == ThemeCardBorderMode.CYANOTYPE_PLATE) {
-              val plate =
-                buildChamferedPath(
-                  width = size.width,
-                  height = size.height,
-                  majorCutPx = 12.dp.toPx(),
-                  minorCutPx = 12.dp.toPx(),
-                )
-              drawPath(plate, color = identity.fabContainerColor)
-              drawPath(plate, color = identity.fabBorderColor, style = Stroke(width = 1.6.dp.toPx()))
-            } else if (identity.cardBorderMode == ThemeCardBorderMode.BAUHAUS_GRID) {
-              val cr = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-              val off = 2.5.dp.toPx()
-              drawRoundRect(
-                color = inkColor.copy(alpha = 0.78f),
-                topLeft = Offset(off, off),
-                size = size,
-                cornerRadius = cr,
-              )
-              drawRoundRect(color = identity.fabContainerColor, cornerRadius = cr)
-              drawRoundRect(
-                color = identity.fabBorderColor,
-                cornerRadius = cr,
-                style = Stroke(width = 1.6.dp.toPx()),
-              )
-            } else {
-              val r = size.width * 0.5f
-              drawCircle(color = identity.fabContainerColor, radius = r)
-              drawCircle(
-                color = identity.fabBorderColor,
-                radius = r,
-                style = Stroke(width = 1.5.dp.toPx()),
-              )
-              if (identity.cardBorderMode == ThemeCardBorderMode.GOUACHE_FRAME) {
-                drawCircle(
-                  color = identity.fabBorderColor.copy(alpha = 0.45f),
-                  radius = r - 3.5.dp.toPx(),
-                  style = Stroke(width = 0.8.dp.toPx()),
-                )
-              }
-            }
+            val r = size.width * 0.5f
+            drawCircle(color = identity.fabContainerColor, radius = r)
+            drawCircle(
+              color = identity.fabBorderColor.copy(alpha = 0.75f),
+              radius = r,
+              style = Stroke(width = 1.2.dp.toPx()),
+            )
           }
           .clip(CircleShape)
           .clickable(

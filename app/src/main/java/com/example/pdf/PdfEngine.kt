@@ -44,12 +44,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 data class PageEditOperation(
   val originalPageIndex: Int,
   val rotationDeltaDegrees: Int = 0,
 )
 
+@Serializable
 data class DoodleStrokeData(
   val normalizedPoints: List<Pair<Float, Float>>,
   val argbColor: Int,
@@ -66,12 +68,14 @@ data class PdfMetadataInfo(
   val pageSizeSummary: String,
 )
 
+@Serializable
 enum class TextMarkupType(val label: String) {
   HIGHLIGHT("Highlight"),
   UNDERLINE("Underline"),
   STRIKETHROUGH("Strikethrough"),
 }
 
+@Serializable
 enum class PdfShapeType(val label: String) {
   RECTANGLE("Rectangle"),
   CIRCLE("Circle"),
@@ -79,9 +83,17 @@ enum class PdfShapeType(val label: String) {
   ARROW("Arrow"),
 }
 
+data class PdfSearchHighlightBox(
+  val normLeft: Float,
+  val normTop: Float,
+  val normRight: Float,
+  val normBottom: Float,
+)
+
 data class PdfSearchMatch(
   val pageIndex: Int,
   val snippet: String,
+  val highlightBoxes: List<PdfSearchHighlightBox> = emptyList(),
 )
 
 enum class CompressionQuality(
@@ -132,6 +144,9 @@ data class CompressionReport(
 class PdfEngine(private val context: Context) {
   val pdfDirectory: File
     get() = File(context.filesDir, "pdfs").apply { if (!exists()) mkdirs() }
+
+  val documentsDirectory: File
+    get() = File(context.filesDir, "documents").apply { if (!exists()) mkdirs() }
 
   val exportDirectory: File
     get() = File(context.filesDir, "exports").apply { if (!exists()) mkdirs() }
@@ -320,6 +335,96 @@ class PdfEngine(private val context: Context) {
       target to target.name
     }
 
+  data class ImportedDocumentResult(
+    val file: File,
+    val format: com.example.document.DocumentFormat,
+    val displayName: String,
+    val mimeType: String,
+  )
+
+  suspend fun importAnyDocumentFromUri(uri: Uri): ImportedDocumentResult =
+    withContext(Dispatchers.IO) {
+      val resolvedName =
+        resolveDisplayName(uri) ?: "Document_${System.currentTimeMillis()}"
+      val declaredMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+      val extHint = resolvedName.substringAfterLast('.', "")
+      val stageTemp =
+        uniqueFile(
+          File(context.cacheDir, "doc_import_stage").apply { if (!exists()) mkdirs() },
+          sanitizeName(resolvedName),
+        )
+      try {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+          FileOutputStream(stageTemp).use { output -> input.copyTo(output) }
+        } ?: error("Unable to read selected file. Check file permissions or try again.")
+
+        val detected = com.example.document.DocumentTypeDetector.detectFile(stageTemp, declaredMime)
+        if (detected.format == com.example.document.DocumentFormat.UNSUPPORTED || !detected.isVerifiedContent) {
+          stageTemp.delete()
+          throw IllegalArgumentException(
+            detected.errorMessage
+              ?: "Unsupported or corrupted file format for $resolvedName."
+          )
+        }
+
+        val finalBase =
+          if (extHint.isNotBlank()) sanitizeName(resolvedName)
+          else "${sanitizeName(resolvedName)}.${detected.format.extension}"
+        val destDir =
+          if (detected.format == com.example.document.DocumentFormat.PDF) pdfDirectory
+          else documentsDirectory
+        val finalTarget = uniqueFile(destDir, finalBase)
+        stageTemp.copyTo(finalTarget, overwrite = true)
+        stageTemp.delete()
+
+        ImportedDocumentResult(
+          file = finalTarget,
+          format = detected.format,
+          displayName = finalTarget.name,
+          mimeType = detected.mimeType,
+        )
+      } catch (t: Throwable) {
+        if (stageTemp.exists()) stageTemp.delete()
+        throw t
+      }
+    }
+
+  suspend fun convertAnyDocumentToPdf(
+    sourceFile: File,
+    format: com.example.document.DocumentFormat,
+    desiredPdfName: String? = null,
+  ): File =
+    withContext(Dispatchers.IO) {
+      val baseName =
+        desiredPdfName?.takeIf { it.isNotBlank() }
+          ?: "${sourceFile.nameWithoutExtension}_converted.pdf"
+      val outputPdf = uniqueFile(pdfDirectory, ensurePdfExtension(sanitizeName(baseName)))
+      try {
+        OfficeConverter.convertUniversalFileToPdf(context, sourceFile, format, outputPdf)
+        require(outputPdf.exists() && outputPdf.length() > 0L) {
+          "Conversion completed without creating an output PDF."
+        }
+        outputPdf
+      } catch (t: Throwable) {
+        if (outputPdf.exists()) outputPdf.delete()
+        throw t
+      }
+    }
+
+  suspend fun renderDocumentThumbnail(
+    file: File,
+    format: com.example.document.DocumentFormat,
+    targetWidthPx: Int = 220,
+  ): Bitmap? =
+    withContext(Dispatchers.IO) {
+      if (!file.exists()) return@withContext null
+      when {
+        format == com.example.document.DocumentFormat.PDF -> renderThumbnailBitmap(file, file.lastModified())
+        format.isImage -> com.example.document.ImageDocumentEngine.decodeBitmapForViewer(file, maxDimension = targetWidthPx * 2)
+        else -> null
+      }
+    }
+
   suspend fun stageTempPdfFromUri(uri: Uri): File =
     withContext(Dispatchers.IO) {
       val displayName = resolveDisplayName(uri) ?: "Document_${System.currentTimeMillis()}.pdf"
@@ -489,6 +594,7 @@ class PdfEngine(private val context: Context) {
       if (cleanQuery.isEmpty() || !file.exists()) return@withContext emptyList()
       PdfBoxInitializer.ensureInitialized(context)
       val matches = mutableListOf<PdfSearchMatch>()
+      val queryLower = cleanQuery.lowercase()
       PDDocument.load(file).use { doc ->
         val stripper = PDFTextStripper()
         for (p in 1..doc.numberOfPages) {
@@ -501,7 +607,40 @@ class PdfEngine(private val context: Context) {
             val start = (idx - 28).coerceAtLeast(0)
             val end = (idx + cleanQuery.length + 36).coerceAtMost(pageText.length)
             val snippet = pageText.substring(start, end).replace(Regex("\\s+"), " ").trim()
-            matches.add(PdfSearchMatch(pageIndex = p - 1, snippet = snippet))
+            val pageWords = PdfContentTextEditor.extractPageWords(doc, p - 1, 0)
+            val queryTerms = queryLower.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val boxes =
+              if (queryTerms.size <= 1) {
+                pageWords.filter { it.text.lowercase().contains(queryLower) }.map {
+                  PdfSearchHighlightBox(it.normLeft, it.normTop, it.normRight, it.normBottom)
+                }
+              } else {
+                val matched = mutableListOf<PdfSearchHighlightBox>()
+                for (wi in pageWords.indices) {
+                  if (wi + queryTerms.size <= pageWords.size) {
+                    val window = pageWords.subList(wi, wi + queryTerms.size)
+                    val joined = window.joinToString(" ") { it.text.lowercase() }
+                    if (joined.contains(queryLower)) {
+                      window.forEach { w ->
+                        matched.add(PdfSearchHighlightBox(w.normLeft, w.normTop, w.normRight, w.normBottom))
+                      }
+                    }
+                  }
+                }
+                if (matched.isEmpty()) {
+                  pageWords.filter { w -> queryTerms.any { term -> w.text.lowercase().contains(term) } }
+                    .map { PdfSearchHighlightBox(it.normLeft, it.normTop, it.normRight, it.normBottom) }
+                } else {
+                  matched
+                }
+              }
+            matches.add(
+              PdfSearchMatch(
+                pageIndex = p - 1,
+                snippet = snippet,
+                highlightBoxes = boxes.distinct(),
+              )
+            )
           }
         }
       }
@@ -735,12 +874,22 @@ class PdfEngine(private val context: Context) {
   suspend fun createAdvancedImagesToPdf(
     items: List<EditablePdfImage>,
     settings: ImageToPdfSettings,
+  ): File {
+    val safeName = sanitizeName(settings.fileName.ifBlank { "Image_to_PDF_${System.currentTimeMillis() / 1000}" })
+    val target = uniqueFile(pdfDirectory, ensurePdfExtension(safeName))
+    return createAdvancedImagesToPdfAtTarget(items, settings, target)
+  }
+
+  suspend fun createAdvancedImagesToPdfAtTarget(
+    items: List<EditablePdfImage>,
+    settings: ImageToPdfSettings,
+    targetFile: File,
   ): File =
     withContext(Dispatchers.IO) {
       require(items.isNotEmpty()) { "Select at least one image to convert to PDF." }
       PdfBoxInitializer.ensureInitialized(context)
-      val safeName = sanitizeName(settings.fileName.ifBlank { "Image_to_PDF_${System.currentTimeMillis() / 1000}" })
-      val target = uniqueFile(pdfDirectory, ensurePdfExtension(safeName))
+      targetFile.parentFile?.mkdirs()
+      val tempOut = File(targetFile.parentFile, ".tmp_img_pdf_${System.currentTimeMillis()}.pdf")
       val maxDim =
         when (settings.compression) {
           CompressionQuality.LOW -> 1080
@@ -754,55 +903,83 @@ class PdfEngine(private val context: Context) {
           CompressionQuality.HIGH -> 0.90f
         }
 
-      PDDocument().use { doc ->
-        items.forEach { item ->
-          coroutineContext.ensureActive()
-          val edited = ImageToPdfProcessor.renderEditedBitmap(context, item, maxDimensionPx = maxDim)
-            ?: return@forEach
-          try {
-            val pageRect =
-              ImageToPdfProcessor.resolvePageRectangle(
-                option = settings.pageSize,
-                orientation = settings.orientation,
-                bitmapWidth = edited.width,
-                bitmapHeight = edited.height,
-              )
-            val page = PDPage(pageRect)
-            doc.addPage(page)
-            val pdImage = JPEGFactory.createFromImage(doc, edited, jpegQuality)
-            val margin = if (settings.whiteMargins) 28f else 0f
-            val availW = (pageRect.width - margin * 2f).coerceAtLeast(24f)
-            val availH = (pageRect.height - margin * 2f).coerceAtLeast(24f)
-            val ratio =
-              if (settings.pageSize == PdfPageSizeOption.FIT_TO_PAGE && !settings.whiteMargins) {
-                minOf(pageRect.width / pdImage.width, pageRect.height / pdImage.height)
-              } else {
-                minOf(availW / pdImage.width, availH / pdImage.height)
-              }
-            val drawW = pdImage.width * ratio
-            val drawH = pdImage.height * ratio
-            val x = (pageRect.width - drawW) / 2f
-            val y = (pageRect.height - drawH) / 2f
-            PDPageContentStream(doc, page).use { stream ->
-              stream.drawImage(pdImage, x, y, drawW, drawH)
-            }
-          } finally {
-            edited.recycle()
-          }
-        }
-        require(doc.numberOfPages > 0) { "No valid images could be decoded." }
+      try {
+        PDDocument().use { doc ->
+          items.forEach { item ->
+            coroutineContext.ensureActive()
+            val edited =
+              ImageToPdfProcessor.renderEditedBitmap(
+                context = context,
+                item = item,
+                maxDimensionPx = maxDim,
+                applyColorEffects = true,
+                flattenTransparentOnWhite = true,
+              ) ?: return@forEach
+            try {
+              val placement =
+                ImagePdfLayoutMath.computePagePlacement(
+                  imageWidth = edited.width,
+                  imageHeight = edited.height,
+                  pageSize = settings.pageSize,
+                  orientation = settings.orientation,
+                  whiteMargins = settings.whiteMargins,
+                  scaleMode = settings.scaleMode,
+                )
+              val pageRect = PDRectangle(placement.pageWidthPt, placement.pageHeightPt)
+              val page = PDPage(pageRect)
+              doc.addPage(page)
+              val pdImage = JPEGFactory.createFromImage(doc, edited, jpegQuality)
+              PDPageContentStream(doc, page).use { stream ->
+                // Fill pure white page background so edges are never undefined/dark
+                stream.saveGraphicsState()
+                stream.setNonStrokingColor(255, 255, 255)
+                stream.addRect(0f, 0f, placement.pageWidthPt, placement.pageHeightPt)
+                stream.fill()
+                stream.restoreGraphicsState()
 
-        if (settings.passwordEnabled && settings.password.trim().length >= 3) {
-          val cleanPwd = settings.password.trim()
-          val ap = AccessPermission()
-          val policy = StandardProtectionPolicy(cleanPwd, cleanPwd, ap)
-          policy.encryptionKeyLength = 128
-          policy.permissions = ap
-          doc.protect(policy)
+                stream.saveGraphicsState()
+                if (placement.clipToContentBounds) {
+                  stream.addRect(
+                    placement.marginPt,
+                    placement.marginPt,
+                    placement.availWidthPt,
+                    placement.availHeightPt,
+                  )
+                  stream.clip()
+                }
+                stream.drawImage(
+                  pdImage,
+                  placement.drawLeftPt,
+                  placement.drawBottomPt,
+                  placement.drawWidthPt,
+                  placement.drawHeightPt,
+                )
+                stream.restoreGraphicsState()
+              }
+            } finally {
+              edited.recycle()
+            }
+          }
+          require(doc.numberOfPages > 0) { "No valid images could be decoded." }
+
+          if (settings.passwordEnabled && settings.password.trim().length >= 3) {
+            val cleanPwd = settings.password.trim()
+            val ap = AccessPermission()
+            val policy = StandardProtectionPolicy(cleanPwd, cleanPwd, ap)
+            policy.encryptionKeyLength = 128
+            policy.permissions = ap
+            doc.protect(policy)
+          }
+          doc.save(tempOut)
         }
-        doc.save(target)
+        tempOut.copyTo(targetFile, overwrite = true)
+        tempOut.delete()
+        invalidateFileCache(targetFile)
+        targetFile
+      } catch (t: Throwable) {
+        tempOut.delete()
+        throw t
       }
-      target
     }
 
   suspend fun addTextAnnotation(
@@ -880,6 +1057,7 @@ class PdfEngine(private val context: Context) {
     normCenterX: Float = 0.72f,
     normCenterY: Float = 0.84f,
     widthFraction: Float = 0.28f,
+    rotationDegrees: Float = 0f,
   ): File =
     withContext(Dispatchers.IO) {
       PdfBoxInitializer.ensureInitialized(context)
@@ -888,14 +1066,26 @@ class PdfEngine(private val context: Context) {
         val page = doc.getPage(safeIdx)
         val box = page.mediaBox ?: PDRectangle.A4
         val pdImage = LosslessFactory.createFromImage(doc, signatureBitmap)
-        val drawW = box.width * widthFraction.coerceIn(0.15f, 0.6f)
+        val drawW = box.width * widthFraction.coerceIn(0.08f, 0.85f)
         val ratio = signatureBitmap.height.toFloat() / signatureBitmap.width.coerceAtLeast(1)
         val drawH = drawW * ratio
-        val x = (normCenterX * box.width - drawW * 0.5f).coerceIn(16f, box.width - drawW - 16f)
-        val y = ((1f - normCenterY) * box.height - drawH * 0.5f).coerceIn(16f, box.height - drawH - 16f)
+        val cx = (normCenterX.coerceIn(0.04f, 0.96f) * box.width)
+        val cy = ((1f - normCenterY.coerceIn(0.04f, 0.96f)) * box.height)
         PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use {
           stream ->
-          stream.drawImage(pdImage, x, y, drawW, drawH)
+          stream.saveGraphicsState()
+          stream.transform(com.tom_roush.pdfbox.util.Matrix.getTranslateInstance(cx, cy))
+          if (kotlin.math.abs(rotationDegrees) >= 0.2f) {
+            stream.transform(
+              com.tom_roush.pdfbox.util.Matrix.getRotateInstance(
+                Math.toRadians(-rotationDegrees.toDouble()),
+                0f,
+                0f,
+              )
+            )
+          }
+          stream.drawImage(pdImage, -drawW * 0.5f, -drawH * 0.5f, drawW, drawH)
+          stream.restoreGraphicsState()
         }
         doc.save(sourceFile)
       }
@@ -933,8 +1123,16 @@ class PdfEngine(private val context: Context) {
       PDDocument().use { doc ->
         imageUris.forEach { uri ->
           coroutineContext.ensureActive()
-          val decoded = decodeDownsampledUriBitmap(uri, maxDim) ?: return@forEach
-          val bitmap = if (enhanceScan) applyScanEnhancement(decoded) else decoded
+          val decoded = ImageToPdfProcessor.decodeSampledBitmap(context, uri, maxDim) ?: return@forEach
+          val enhanced = if (enhanceScan) applyScanEnhancement(decoded) else decoded
+          val bitmap =
+            ImageToPdfProcessor.applyEditsToBitmap(
+              source = enhanced,
+              filter = ImageFilterPreset.ORIGINAL,
+              adjustments = ImageAdjustments(),
+              rotationDegrees = 0,
+              flattenTransparentOnWhite = true,
+            )
           try {
             val pageRect = PDRectangle.A4
             val page = PDPage(pageRect)
@@ -952,7 +1150,8 @@ class PdfEngine(private val context: Context) {
               content.drawImage(pdImage, x, y, drawW, drawH)
             }
           } finally {
-            if (bitmap !== decoded && !bitmap.isRecycled) bitmap.recycle()
+            if (bitmap !== enhanced && bitmap !== decoded && !bitmap.isRecycled) bitmap.recycle()
+            if (enhanced !== decoded && !enhanced.isRecycled) enhanced.recycle()
             if (!decoded.isRecycled) decoded.recycle()
           }
         }
@@ -981,10 +1180,18 @@ class PdfEngine(private val context: Context) {
 
           suspend fun drawCardSlot(uri: Uri?, slotTopY: Float, label: String) {
             if (uri == null) return
-            val raw = decodeDownsampledUriBitmap(uri, maxDim) ?: return
+            val raw = ImageToPdfProcessor.decodeSampledBitmap(context, uri, maxDim) ?: return
             val enhanced = applyScanEnhancement(raw)
+            val flat =
+              ImageToPdfProcessor.applyEditsToBitmap(
+                source = enhanced,
+                filter = ImageFilterPreset.ORIGINAL,
+                adjustments = ImageAdjustments(),
+                rotationDegrees = 0,
+                flattenTransparentOnWhite = true,
+              )
             try {
-              val pdImg = JPEGFactory.createFromImage(doc, enhanced, 0.88f)
+              val pdImg = JPEGFactory.createFromImage(doc, flat, 0.88f)
               val maxW = pageRect.width - 120f
               val maxH = 260f
               val ratio = minOf(maxW / pdImg.width, maxH / pdImg.height)
@@ -1003,6 +1210,7 @@ class PdfEngine(private val context: Context) {
               stream.showText(label)
               stream.endText()
             } finally {
+              if (flat !== enhanced && flat !== raw && !flat.isRecycled) flat.recycle()
               if (enhanced !== raw && !enhanced.isRecycled) enhanced.recycle()
               if (!raw.isRecycled) raw.recycle()
             }
@@ -1414,6 +1622,18 @@ class PdfEngine(private val context: Context) {
         }
       }
     }
+
+  suspend fun inspectPageTextSpans(
+    file: File,
+    pageIndex: Int,
+  ): PdfContentTextEditor.PageInspectionResult =
+    PdfEditorEngine(context).inspectPageText(file, pageIndex, 0)
+
+  suspend fun recognizeScannedPageWords(
+    file: File,
+    pageIndex: Int,
+  ): List<PdfWordBox> =
+    PdfEditorEngine(context).recognizeScannedPageTextWords(file, pageIndex, 0)
 
   suspend fun copyFileToUri(sourceFile: File, destinationUri: Uri) =
     withContext(Dispatchers.IO) {

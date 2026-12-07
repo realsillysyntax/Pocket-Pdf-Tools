@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.PocketPdfApplication
 import com.example.data.ManagedPdfEntity
+import com.example.notifications.NotificationDestinationType
+import com.example.notifications.SmartNotificationManager
 import com.example.pdf.AiFontMatchSuggestion
 import com.example.pdf.AiSignatureEngine
 import com.example.pdf.DocumentSignatureAnalysis
@@ -19,12 +21,20 @@ import com.example.pdf.EditSessionSource
 import com.example.pdf.EditorDocumentSnapshot
 import com.example.pdf.EditorFontFamily
 import com.example.pdf.EditorPageSpec
+import com.example.pdf.EditorScanProgress
+import com.example.pdf.EditorScanStage
 import com.example.pdf.EditorTextAlignment
 import com.example.pdf.EditorToolMode
+import com.example.pdf.FontLibraryManager
+import com.example.pdf.FontMatchQuality
+import com.example.pdf.ImportedCustomFont
 import com.example.pdf.PdfEditLayer
 import com.example.pdf.PdfEditorEngine
+import com.example.pdf.PdfPageTextAnalysis
 import com.example.pdf.PdfRepository
 import com.example.pdf.PdfShapeType
+import com.example.pdf.PdfTextEditAction
+import com.example.pdf.PdfTextEditOp
 import com.example.pdf.PdfTextSpanElement
 import com.example.pdf.TextMarkupType
 import com.example.perf.DevicePerformanceTier
@@ -40,10 +50,35 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+sealed interface InlineTextEditSession {
+  val sessionId: String
+  val pageIndex: Int
+
+  data class ExistingSpan(
+    override val sessionId: String = UUID.randomUUID().toString(),
+    override val pageIndex: Int,
+    val span: PdfTextSpanElement,
+    val draftOp: PdfTextEditOp,
+  ) : InlineTextEditSession
+
+  data class NewText(
+    override val sessionId: String = UUID.randomUUID().toString(),
+    override val pageIndex: Int,
+    val draftLayer: PdfEditLayer.TextLayer,
+  ) : InlineTextEditSession
+
+  data class ExistingTextLayer(
+    override val sessionId: String = UUID.randomUUID().toString(),
+    override val pageIndex: Int,
+    val draftLayer: PdfEditLayer.TextLayer,
+  ) : InlineTextEditSession
+}
+
 class EditPdfViewModel(
   application: Application,
   private val pdfRepository: PdfRepository,
   val editorEngine: PdfEditorEngine,
+  private val notificationManager: SmartNotificationManager? = null,
 ) : AndroidViewModel(application) {
 
   private val _session = MutableStateFlow<EditSessionSource?>(null)
@@ -61,6 +96,9 @@ class EditPdfViewModel(
   private val _extractedSpans = MutableStateFlow<List<PdfTextSpanElement>>(emptyList())
   val extractedSpans: StateFlow<List<PdfTextSpanElement>> = _extractedSpans.asStateFlow()
 
+  private val _pageTextAnalysis = MutableStateFlow<PdfPageTextAnalysis?>(null)
+  val pageTextAnalysis: StateFlow<PdfPageTextAnalysis?> = _pageTextAnalysis.asStateFlow()
+
   private val _selectedTool = MutableStateFlow(EditorToolMode.SELECT)
   val selectedTool: StateFlow<EditorToolMode> = _selectedTool.asStateFlow()
 
@@ -69,6 +107,7 @@ class EditPdfViewModel(
 
   private val _undoStack = MutableStateFlow<List<EditorDocumentSnapshot>>(emptyList())
   private val _redoStack = MutableStateFlow<List<EditorDocumentSnapshot>>(emptyList())
+  private val _hasRestoredDraft = MutableStateFlow(false)
 
   val canUndo: StateFlow<Boolean> =
     _undoStack.combine(_pages) { stack, _ -> stack.isNotEmpty() }
@@ -79,7 +118,7 @@ class EditPdfViewModel(
       .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
   val hasUnsavedChanges: StateFlow<Boolean> =
-    _undoStack.combine(_redoStack) { undo, _ -> undo.isNotEmpty() }
+    _undoStack.combine(_hasRestoredDraft) { undo, restored -> undo.isNotEmpty() || restored }
       .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
   private val _isLoading = MutableStateFlow(true)
@@ -112,6 +151,19 @@ class EditPdfViewModel(
   private val _isAnalyzingSignature = MutableStateFlow(false)
   val isAnalyzingSignature: StateFlow<Boolean> = _isAnalyzingSignature.asStateFlow()
 
+  private val _scanProgress = MutableStateFlow(EditorScanProgress())
+  val scanProgress: StateFlow<EditorScanProgress> = _scanProgress.asStateFlow()
+
+  private val _inlineEditSession = MutableStateFlow<InlineTextEditSession?>(null)
+  val inlineEditSession: StateFlow<InlineTextEditSession?> = _inlineEditSession.asStateFlow()
+
+  private val _importedFonts =
+    MutableStateFlow<List<ImportedCustomFont>>(FontLibraryManager.listImportedFonts(application))
+  val importedFonts: StateFlow<List<ImportedCustomFont>> = _importedFonts.asStateFlow()
+
+  private val _copiedLayerClipboard = MutableStateFlow<PdfEditLayer?>(null)
+  val copiedLayerClipboard: StateFlow<PdfEditLayer?> = _copiedLayerClipboard.asStateFlow()
+
   private val _previewPdfFile = MutableStateFlow<File?>(null)
   val previewPdfFile: StateFlow<File?> = _previewPdfFile.asStateFlow()
 
@@ -122,8 +174,10 @@ class EditPdfViewModel(
   private var lastLoadedKey: String? = null
   private var pageRenderJob: Job? = null
   private var prefetchJob: Job? = null
+  private var draftSaveJob: Job? = null
   private val basePageCache = LruCache<String, Bitmap>(3)
   private val spansCache = LruCache<String, List<PdfTextSpanElement>>(8)
+  private val analysisCache = LruCache<String, PdfPageTextAnalysis>(8)
 
   fun loadDocument(sourceUriString: String?, managedPdfId: Long?) {
     val key = "${sourceUriString.orEmpty()}|${managedPdfId ?: -1L}"
@@ -133,6 +187,13 @@ class EditPdfViewModel(
     viewModelScope.launch {
       _isLoading.value = true
       _errorMessage.value = null
+      _inlineEditSession.value = null
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.OPENING_DOCUMENT,
+          progressFraction = 0.08f,
+          detail = "Reading PDF file stream…",
+        )
       try {
         editorEngine.cleanupSession(_session.value?.sessionDir)
         val loaded =
@@ -148,7 +209,13 @@ class EditPdfViewModel(
             }
             else -> throw IllegalArgumentException("No PDF selected to edit.")
           }
-        initializeFromSession(loaded)
+        _scanProgress.value =
+          EditorScanProgress(
+            stage = EditorScanStage.ANALYZING_STRUCTURE,
+            progressFraction = 0.28f,
+            detail = "Inspecting ${loaded.originalPageCount.coerceAtLeast(1)} page(s) & catalog…",
+          )
+        initializeFromSession(loaded, reportScanTelemetry = true)
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
@@ -164,9 +231,15 @@ class EditPdfViewModel(
     viewModelScope.launch {
       _isLoading.value = true
       _errorMessage.value = null
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.OPENING_DOCUMENT,
+          progressFraction = 0.14f,
+          detail = "Unlocking encrypted PDF…",
+        )
       try {
         val unlocked = editorEngine.unlockExistingSession(active, password)
-        initializeFromSession(unlocked)
+        initializeFromSession(unlocked, reportScanTelemetry = true)
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
@@ -177,17 +250,49 @@ class EditPdfViewModel(
     }
   }
 
-  private suspend fun initializeFromSession(loaded: EditSessionSource) {
+  private suspend fun initializeFromSession(
+    loaded: EditSessionSource,
+    reportScanTelemetry: Boolean = false,
+  ) {
     basePageCache.evictAll()
     spansCache.evictAll()
+    analysisCache.evictAll()
     _session.value = loaded
     _undoStack.value = emptyList()
     _redoStack.value = emptyList()
     _selectedLayerId.value = null
+    _inlineEditSession.value = null
+    _hasRestoredDraft.value = false
     if (loaded.isEncryptedLocked) {
       _pages.value = emptyList()
       _currentPageBitmap.value = null
       _extractedSpans.value = emptyList()
+      _pageTextAnalysis.value = null
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.READY,
+          progressFraction = 1f,
+          detail = "Password required",
+        )
+      return
+    }
+    val restoredDraft = editorEngine.loadWorkspaceDraft(loaded)
+    if (restoredDraft != null) {
+      _pages.value = restoredDraft.pages
+      val restoredPageIdx = restoredDraft.selectedPageIdx.coerceIn(0, (restoredDraft.pages.size - 1).coerceAtLeast(0))
+      _currentPageIndex.value = restoredPageIdx
+      _hasRestoredDraft.value =
+        restoredDraft.pages.any {
+          it.layers.isNotEmpty() || it.textEdits.isNotEmpty() || it.rotationDeltaDegrees != 0 || it.originalPageIndex == null
+        }
+      val unconfirmedSig =
+        restoredDraft.pages
+          .getOrNull(restoredPageIdx)
+          ?.layers
+          ?.filterIsInstance<PdfEditLayer.SignatureLayer>()
+          ?.lastOrNull { !it.isConfirmed }
+      _selectedLayerId.value = unconfirmedSig?.id
+      refreshCurrentPageRender(reportScanTelemetry = reportScanTelemetry)
       return
     }
     val initialPages =
@@ -196,22 +301,35 @@ class EditPdfViewModel(
       }
     _pages.value = initialPages
     _currentPageIndex.value = 0
-    refreshCurrentPageRender()
+    refreshCurrentPageRender(reportScanTelemetry = reportScanTelemetry)
   }
 
   fun selectPage(index: Int) {
     val maxIdx = (_pages.value.size - 1).coerceAtLeast(0)
     val clamped = index.coerceIn(0, maxIdx)
     if (clamped == _currentPageIndex.value) return
+    if (_inlineEditSession.value != null) {
+      commitInlineEdit(switchToSelect = false)
+    }
     _currentPageIndex.value = clamped
-    _selectedLayerId.value = null
+    val unconfirmedSig =
+      _pages.value
+        .getOrNull(clamped)
+        ?.layers
+        ?.filterIsInstance<PdfEditLayer.SignatureLayer>()
+        ?.lastOrNull { !it.isConfirmed }
+    _selectedLayerId.value = unconfirmedSig?.id
     _aiSignatureAnalysis.value = null
+    persistDraftAsync()
     pageRenderJob?.cancel()
     prefetchJob?.cancel()
-    pageRenderJob = viewModelScope.launch { refreshCurrentPageRender() }
+    pageRenderJob = viewModelScope.launch { refreshCurrentPageRender(reportScanTelemetry = false) }
   }
 
   fun selectTool(mode: EditorToolMode) {
+    if (_inlineEditSession.value != null && mode != _selectedTool.value) {
+      commitInlineEdit(switchToSelect = false)
+    }
     _selectedTool.value = mode
     if (mode != EditorToolMode.SELECT) {
       _selectedLayerId.value = null
@@ -219,6 +337,11 @@ class EditPdfViewModel(
   }
 
   fun selectLayer(layerId: String?) {
+    val active = _inlineEditSession.value
+    val activeLayerId = (active as? InlineTextEditSession.ExistingTextLayer)?.draftLayer?.id
+    if (active != null && (layerId == null || layerId != activeLayerId)) {
+      commitInlineEdit(switchToSelect = false)
+    }
     _selectedLayerId.value = layerId
   }
 
@@ -240,13 +363,60 @@ class EditPdfViewModel(
   private fun pageCacheKey(spec: EditorPageSpec): String =
     "${spec.originalPageIndex ?: spec.id}_${spec.insertedImagePath.orEmpty()}_${spec.rotationDeltaDegrees}"
 
-  private suspend fun refreshCurrentPageRender() {
+  private suspend fun refreshCurrentPageRender(reportScanTelemetry: Boolean = false) {
     val sess = _session.value ?: return
     if (sess.isEncryptedLocked) return
     val list = _pages.value
     val idx = _currentPageIndex.value.coerceIn(0, (list.size - 1).coerceAtLeast(0))
     val spec = list.getOrNull(idx) ?: return
     val key = pageCacheKey(spec)
+
+    if (reportScanTelemetry) {
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.DETECTING_TEXT_LAYOUT,
+          progressFraction = 0.45f,
+          detail = "Parsing PDF content stream & layout…",
+        )
+    }
+
+    val cachedSpans = spansCache.get(key)
+    val cachedAnalysis = analysisCache.get(key)
+    if (cachedSpans != null && cachedAnalysis != null) {
+      _extractedSpans.value = cachedSpans
+      _pageTextAnalysis.value = cachedAnalysis
+    } else {
+      val inspection =
+        editorEngine.inspectPageText(
+          sess.workingPdf,
+          spec.originalPageIndex,
+          spec.rotationDeltaDegrees,
+        )
+      if (reportScanTelemetry) {
+        val detectedFontCount = inspection.analysis.detectedFontFamilies.size
+        _scanProgress.value =
+          EditorScanProgress(
+            stage = EditorScanStage.IDENTIFYING_FONTS,
+            progressFraction = 0.64f,
+            detail =
+              if (detectedFontCount > 0) "Identified $detectedFontCount font style(s) on page…"
+              else "Checking typography & font resources…",
+          )
+      }
+      spansCache.put(key, inspection.spans)
+      analysisCache.put(key, inspection.analysis)
+      _extractedSpans.value = inspection.spans
+      _pageTextAnalysis.value = inspection.analysis
+    }
+
+    if (reportScanTelemetry) {
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.RECOGNIZING_POSITIONS,
+          progressFraction = 0.80f,
+          detail = "Mapping ${_extractedSpans.value.size} text region coordinate(s)…",
+        )
+    }
 
     val cachedBmp = basePageCache.get(key)?.takeIf { !it.isRecycled }
     val bmp =
@@ -256,15 +426,26 @@ class EditPdfViewModel(
         }
     _currentPageBitmap.value = bmp
 
-    val cachedSpans = spansCache.get(key)
-    val spans =
-      cachedSpans
-        ?: editorEngine.extractTextSpans(
-          sess.workingPdf,
-          spec.originalPageIndex,
-          spec.rotationDeltaDegrees,
-        ).also { spansCache.put(key, it) }
-    _extractedSpans.value = spans
+    if (reportScanTelemetry) {
+      val fontsList = _pageTextAnalysis.value?.detectedFontFamilies.orEmpty()
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.PREPARING_WORKSPACE,
+          progressFraction = 0.94f,
+          detail = "Preparing editing canvas…",
+          detectedFonts = fontsList,
+          spansRecognized = _extractedSpans.value.size,
+        )
+      _scanProgress.value =
+        EditorScanProgress(
+          stage = EditorScanStage.READY,
+          progressFraction = 1f,
+          detail = "Ready",
+          detectedFonts = fontsList,
+          spansRecognized = _extractedSpans.value.size,
+          isComplete = true,
+        )
+    }
 
     scheduleAdjacentPrefetch(sess, list, idx)
   }
@@ -285,16 +466,35 @@ class EditPdfViewModel(
         if (prefetchedBmp != null) {
           basePageCache.put(nextKey, prefetchedBmp)
         }
-        if (spansCache.get(nextKey) == null) {
-          val spans =
-            editorEngine.extractTextSpans(
+        if (spansCache.get(nextKey) == null || analysisCache.get(nextKey) == null) {
+          val inspection =
+            editorEngine.inspectPageText(
               sess.workingPdf,
               nextSpec.originalPageIndex,
               nextSpec.rotationDeltaDegrees,
             )
-          spansCache.put(nextKey, spans)
+          spansCache.put(nextKey, inspection.spans)
+          analysisCache.put(nextKey, inspection.analysis)
         }
       }
+  }
+
+  private fun persistDraftAsync() {
+    val sess = _session.value ?: return
+    if (sess.isEncryptedLocked || _pages.value.isEmpty()) return
+    val snap = EditorDocumentSnapshot(_pages.value, _currentPageIndex.value)
+    draftSaveJob?.cancel()
+    draftSaveJob =
+      viewModelScope.launch {
+        runCatching { editorEngine.saveWorkspaceDraft(sess, snap) }
+      }
+  }
+
+  fun discardDraft() {
+    val sess = _session.value ?: return
+    draftSaveJob?.cancel()
+    _hasRestoredDraft.value = false
+    viewModelScope.launch { runCatching { editorEngine.clearWorkspaceDraft(sess) } }
   }
 
   private fun pushSnapshotAndUpdate(
@@ -308,11 +508,13 @@ class EditPdfViewModel(
     _redoStack.value = emptyList()
     _pages.value = updated
     _currentPageIndex.value = newSelectedPage.coerceIn(0, (updated.size - 1).coerceAtLeast(0))
+    persistDraftAsync()
   }
 
   fun undo() {
     val stack = _undoStack.value
     if (stack.isEmpty()) return
+    _inlineEditSession.value = null
     val currentSnap = EditorDocumentSnapshot(_pages.value, _currentPageIndex.value)
     val prev = stack.last()
     val prevPage = _pages.value.getOrNull(_currentPageIndex.value)
@@ -322,6 +524,7 @@ class EditPdfViewModel(
     _pages.value = prev.pages
     _currentPageIndex.value = prev.selectedPageIdx.coerceIn(0, (prev.pages.size - 1).coerceAtLeast(0))
     _selectedLayerId.value = null
+    persistDraftAsync()
     if (prevPage?.id != restoredPage?.id || prevPage?.rotationDeltaDegrees != restoredPage?.rotationDeltaDegrees) {
       viewModelScope.launch { refreshCurrentPageRender() }
     }
@@ -330,6 +533,7 @@ class EditPdfViewModel(
   fun redo() {
     val stack = _redoStack.value
     if (stack.isEmpty()) return
+    _inlineEditSession.value = null
     val currentSnap = EditorDocumentSnapshot(_pages.value, _currentPageIndex.value)
     val next = stack.last()
     val prevPage = _pages.value.getOrNull(_currentPageIndex.value)
@@ -339,6 +543,7 @@ class EditPdfViewModel(
     _pages.value = next.pages
     _currentPageIndex.value = next.selectedPageIdx.coerceIn(0, (next.pages.size - 1).coerceAtLeast(0))
     _selectedLayerId.value = null
+    persistDraftAsync()
     if (prevPage?.id != restoredPage?.id || prevPage?.rotationDeltaDegrees != restoredPage?.rotationDeltaDegrees) {
       viewModelScope.launch { refreshCurrentPageRender() }
     }
@@ -356,6 +561,7 @@ class EditPdfViewModel(
     if (snap.pages != _pages.value) {
       _undoStack.value = (_undoStack.value + snap).takeLast(50)
       _redoStack.value = emptyList()
+      persistDraftAsync()
     }
   }
 
@@ -405,6 +611,371 @@ class EditPdfViewModel(
     _selectedLayerId.value = null
   }
 
+  fun createTextEditDraftFromSpan(span: PdfTextSpanElement): PdfTextEditOp {
+    val existing =
+      _pages.value
+        .getOrNull(_currentPageIndex.value)
+        ?.textEdits
+        ?.firstOrNull { it.targetSpanId == span.id }
+    if (existing != null) {
+      return if (existing.action == PdfTextEditAction.DELETE) {
+        existing.copy(action = PdfTextEditAction.REPLACE, newText = existing.originalText)
+      } else {
+        existing
+      }
+    }
+    val bmp = _currentPageBitmap.value
+    val match =
+      editorEngine.heuristicFontMatch(
+        pageBitmap = bmp,
+        normLeft = span.normLeft,
+        normTop = span.normTop,
+        normRight = span.normRight,
+        normBottom = span.normBottom,
+        extractedSpan = span,
+      )
+    return PdfTextEditOp(
+      targetSpanId = span.id,
+      streamStartOpIndex = span.streamStartOpIndex,
+      streamEndOpIndex = span.streamEndOpIndex,
+      action = PdfTextEditAction.REPLACE,
+      originalText = span.text,
+      newText = span.text,
+      normLeft = span.normLeft,
+      normTop = span.normTop,
+      normRight = span.normRight,
+      normBottom = span.normBottom,
+      fontFamily = match.fontFamily,
+      fontSizeSp = match.fontSizeSp,
+      colorArgb = match.colorArgb,
+      isBold = match.isBold,
+      isItalic = match.isItalic,
+      isUnderline = false,
+      alignment = match.alignment,
+      lineSpacingMultiplier = match.lineSpacingMultiplier,
+      useOverlayFallback = !span.isDirectlyEditable,
+      fallbackCoverColorArgb = match.backgroundColorArgb,
+      overrideFontFamily = false,
+      origColorArgb = match.colorArgb,
+      origFontSizePt = match.fontSizeSp,
+      importedFontId = match.importedFontId ?: span.importedFontId,
+      fontMatchQuality = match.matchQuality,
+      detectedFontRawName = span.fontName.ifBlank { match.detectedFontName },
+    )
+  }
+
+  fun startInlineEditForSpan(span: PdfTextSpanElement) {
+    val active = _inlineEditSession.value
+    if (active is InlineTextEditSession.ExistingSpan && active.span.id == span.id) return
+    if (active != null) {
+      commitInlineEdit(switchToSelect = false)
+    }
+    val draft = createTextEditDraftFromSpan(span)
+    _selectedLayerId.value = null
+    _inlineEditSession.value =
+      InlineTextEditSession.ExistingSpan(
+        pageIndex = _currentPageIndex.value,
+        span = span,
+        draftOp = draft,
+      )
+  }
+
+  fun startInlineAddTextAt(normX: Float, normY: Float, boxed: Boolean) {
+    if (_inlineEditSession.value != null) {
+      commitInlineEdit(switchToSelect = false)
+    }
+    val clampedX = normX.coerceIn(0.18f, 0.82f)
+    val clampedY = normY.coerceIn(0.08f, 0.92f)
+    // Pick font metrics from nearest span on page if present for visual harmony, defaulting to clean dark SANS
+    val nearestSpan =
+      _extractedSpans.value.minByOrNull { s ->
+        val dx = s.normCenterX - clampedX
+        val dy = s.normCenterY - clampedY
+        dx * dx + dy * dy
+      }
+    val inheritedSize = nearestSpan?.fontSizePt?.coerceIn(10f, 36f) ?: 15f
+    val inheritedFamily = nearestSpan?.matchedFamily ?: EditorFontFamily.SANS
+    val inheritedColor = nearestSpan?.colorArgb ?: Color.parseColor("#111827")
+    val inheritedImportedId = nearestSpan?.importedFontId
+    val draft =
+      PdfEditLayer.TextLayer(
+        text = "",
+        normCenterX = clampedX,
+        normCenterY = clampedY,
+        widthFraction = 0.42f,
+        heightFractionHint = 0.06f,
+        fontFamily = inheritedFamily,
+        fontSizeSp = inheritedSize,
+        colorArgb = inheritedColor,
+        isBold = false,
+        isItalic = false,
+        isUnderline = false,
+        alignment = EditorTextAlignment.LEFT,
+        importedFontId = inheritedImportedId,
+        boxFillColorArgb = if (boxed) Color.WHITE else null,
+        boxBorderColorArgb = if (boxed) Color.parseColor("#374151") else null,
+      )
+    _selectedLayerId.value = null
+    _inlineEditSession.value =
+      InlineTextEditSession.NewText(
+        pageIndex = _currentPageIndex.value,
+        draftLayer = draft,
+      )
+  }
+
+  fun startInlineEditForTextLayer(layer: PdfEditLayer.TextLayer) {
+    val active = _inlineEditSession.value
+    if (active is InlineTextEditSession.ExistingTextLayer && active.draftLayer.id == layer.id) return
+    if (active != null) {
+      commitInlineEdit(switchToSelect = false)
+    }
+    _selectedLayerId.value = layer.id
+    _inlineEditSession.value =
+      InlineTextEditSession.ExistingTextLayer(
+        pageIndex = _currentPageIndex.value,
+        draftLayer = layer,
+      )
+  }
+
+  fun updateInlineDraftOp(transform: (PdfTextEditOp) -> PdfTextEditOp) {
+    val active = _inlineEditSession.value as? InlineTextEditSession.ExistingSpan ?: return
+    _inlineEditSession.value = active.copy(draftOp = transform(active.draftOp))
+  }
+
+  fun updateInlineDraftLayer(transform: (PdfEditLayer.TextLayer) -> PdfEditLayer.TextLayer) {
+    when (val active = _inlineEditSession.value) {
+      is InlineTextEditSession.NewText -> {
+        _inlineEditSession.value = active.copy(draftLayer = transform(active.draftLayer))
+      }
+      is InlineTextEditSession.ExistingTextLayer -> {
+        val next = transform(active.draftLayer)
+        _inlineEditSession.value = active.copy(draftLayer = next)
+        updateLayerInPlace(next)
+      }
+      else -> Unit
+    }
+  }
+
+  fun commitInlineEdit(switchToSelect: Boolean = true) {
+    when (val active = _inlineEditSession.value) {
+      null -> Unit
+      is InlineTextEditSession.ExistingSpan -> {
+        _inlineEditSession.value = null
+        val op = active.draftOp
+        if (op.newText.isBlank()) {
+          applyStreamTextEdit(op.copy(action = PdfTextEditAction.DELETE, newText = ""))
+        } else {
+          applyStreamTextEdit(op)
+        }
+      }
+      is InlineTextEditSession.NewText -> {
+        _inlineEditSession.value = null
+        if (active.draftLayer.text.isNotBlank()) {
+          addLayer(active.draftLayer, selectAfter = switchToSelect)
+          _statusMessage.value = "Text added to page ${_currentPageIndex.value + 1}"
+        }
+      }
+      is InlineTextEditSession.ExistingTextLayer -> {
+        _inlineEditSession.value = null
+        if (active.draftLayer.text.isBlank()) {
+          _selectedLayerId.value = active.draftLayer.id
+          deleteSelectedLayer()
+        } else {
+          updateLayerWithUndo(active.draftLayer)
+        }
+      }
+    }
+  }
+
+  fun cancelInlineEdit() {
+    _inlineEditSession.value = null
+  }
+
+  fun deleteInlineOrSelectedText() {
+    when (val active = _inlineEditSession.value) {
+      is InlineTextEditSession.ExistingSpan -> {
+        _inlineEditSession.value = null
+        applyStreamTextEdit(active.draftOp.copy(action = PdfTextEditAction.DELETE, newText = ""))
+      }
+      is InlineTextEditSession.NewText -> {
+        _inlineEditSession.value = null
+      }
+      is InlineTextEditSession.ExistingTextLayer -> {
+        _inlineEditSession.value = null
+        _selectedLayerId.value = active.draftLayer.id
+        deleteSelectedLayer()
+      }
+      null -> deleteSelectedLayer()
+    }
+  }
+
+  fun copyActiveTextToClipboard(): String? {
+    when (val active = _inlineEditSession.value) {
+      is InlineTextEditSession.ExistingSpan -> {
+        val text = active.draftOp.newText.ifBlank { active.draftOp.originalText }
+        val op = active.draftOp
+        _copiedLayerClipboard.value =
+          PdfEditLayer.TextLayer(
+            text = text,
+            fontFamily = op.fontFamily,
+            fontSizeSp = op.fontSizeSp,
+            colorArgb = op.colorArgb,
+            isBold = op.isBold,
+            isItalic = op.isItalic,
+            isUnderline = op.isUnderline,
+            alignment = op.alignment,
+            importedFontId = op.importedFontId,
+          )
+        _statusMessage.value = "Copied text"
+        return text
+      }
+      is InlineTextEditSession.NewText -> {
+        val text = active.draftLayer.text
+        if (text.isNotBlank()) {
+          _copiedLayerClipboard.value = active.draftLayer.copy(id = UUID.randomUUID().toString())
+          _statusMessage.value = "Copied text"
+          return text
+        }
+        return null
+      }
+      is InlineTextEditSession.ExistingTextLayer -> {
+        val text = active.draftLayer.text
+        _copiedLayerClipboard.value = active.draftLayer.copy(id = UUID.randomUUID().toString())
+        _statusMessage.value = "Copied text"
+        return text
+      }
+      null -> {
+        val layerId = _selectedLayerId.value ?: return null
+        val selected =
+          _pages.value
+            .getOrNull(_currentPageIndex.value)
+            ?.layers
+            ?.firstOrNull { it.id == layerId }
+            ?: return null
+        if (selected is PdfEditLayer.TextLayer) {
+          _copiedLayerClipboard.value = selected.copy(id = UUID.randomUUID().toString())
+          _statusMessage.value = "Copied text block"
+          return selected.text
+        }
+        return null
+      }
+    }
+  }
+
+  fun cutActiveTextLayer(): String? {
+    val copied = copyActiveTextToClipboard()
+    deleteInlineOrSelectedText()
+    if (copied != null) {
+      _statusMessage.value = "Cut text"
+    }
+    return copied
+  }
+
+  fun pasteClipboardLayerAt(normX: Float = 0.5f, normY: Float = 0.5f) {
+    val clip = _copiedLayerClipboard.value as? PdfEditLayer.TextLayer ?: return
+    val pasted =
+      clip.copy(
+        id = UUID.randomUUID().toString(),
+        normCenterX = normX.coerceIn(0.15f, 0.85f),
+        normCenterY = normY.coerceIn(0.10f, 0.90f),
+      )
+    addLayer(pasted, selectAfter = true)
+    _statusMessage.value = "Pasted text"
+  }
+
+  fun importCustomFontFromUri(uri: Uri, applyToActiveText: Boolean = true): ImportedCustomFont? {
+    return when (val result = FontLibraryManager.importCustomFontFromUri(getApplication(), uri)) {
+      is FontLibraryManager.FontImportResult.Success -> {
+        val imported = result.font
+        _importedFonts.value = FontLibraryManager.listImportedFonts(getApplication())
+        if (applyToActiveText) {
+          when (_inlineEditSession.value) {
+            is InlineTextEditSession.ExistingSpan -> {
+              updateInlineDraftOp {
+                it.copy(
+                  importedFontId = imported.id,
+                  overrideFontFamily = true,
+                  fontMatchQuality = FontMatchQuality.IMPORTED_FONT,
+                )
+              }
+            }
+            is InlineTextEditSession.NewText,
+            is InlineTextEditSession.ExistingTextLayer -> {
+              updateInlineDraftLayer { it.copy(importedFontId = imported.id) }
+            }
+            null -> {
+              val selId = _selectedLayerId.value
+              val selLayer =
+                _pages.value
+                  .getOrNull(_currentPageIndex.value)
+                  ?.layers
+                  ?.filterIsInstance<PdfEditLayer.TextLayer>()
+                  ?.firstOrNull { it.id == selId }
+              if (selLayer != null) {
+                updateLayerWithUndo(selLayer.copy(importedFontId = imported.id))
+              }
+            }
+          }
+        }
+        _statusMessage.value =
+          if (result.wasDuplicate) "Selected existing font \"${imported.displayName}\""
+          else "Imported font \"${imported.displayName}\""
+        imported
+      }
+      is FontLibraryManager.FontImportResult.Error -> {
+        _statusMessage.value = result.reason
+        null
+      }
+    }
+  }
+
+  fun deleteCustomFont(fontId: String) {
+    if (FontLibraryManager.deleteImportedFont(getApplication(), fontId)) {
+      _importedFonts.value = FontLibraryManager.listImportedFonts(getApplication())
+      _statusMessage.value = "Removed imported font"
+    }
+  }
+
+  fun applyStreamTextEdit(op: PdfTextEditOp) {
+    val pageIdx = _currentPageIndex.value
+    pushSnapshotAndUpdate { list ->
+      list.mapIndexed { idx, spec ->
+        if (idx == pageIdx) {
+          val filtered = spec.textEdits.filterNot { it.targetSpanId == op.targetSpanId || it.id == op.id }
+          spec.copy(textEdits = filtered + op)
+        } else {
+          spec
+        }
+      }
+    }
+    _selectedLayerId.value = null
+    _statusMessage.value =
+      when {
+        op.action == PdfTextEditAction.DELETE -> "Text deleted from page"
+        op.useOverlayFallback -> "Text updated with matched style"
+        else -> "PDF text updated cleanly"
+      }
+  }
+
+  fun deleteExistingPdfSpan(span: PdfTextSpanElement) {
+    val draft = createTextEditDraftFromSpan(span)
+    applyStreamTextEdit(draft.copy(action = PdfTextEditAction.DELETE, newText = ""))
+  }
+
+  fun revertStreamTextEdit(editId: String) {
+    val pageIdx = _currentPageIndex.value
+    pushSnapshotAndUpdate { list ->
+      list.mapIndexed { idx, spec ->
+        if (idx == pageIdx) {
+          spec.copy(textEdits = spec.textEdits.filterNot { it.id == editId })
+        } else {
+          spec
+        }
+      }
+    }
+    _statusMessage.value = "Restored original PDF text"
+  }
+
   fun addDoodleLayer(strokes: List<DoodleStrokeData>) {
     if (strokes.isEmpty()) return
     addLayer(PdfEditLayer.DoodleLayer(strokes = strokes), selectAfter = false)
@@ -432,19 +1003,73 @@ class EditPdfViewModel(
     }
   }
 
-  fun insertImagePageAfterCurrent(uri: Uri) {
+  fun cropImageLayer(
+    layerId: String,
+    leftFrac: Float,
+    topFrac: Float,
+    rightFrac: Float,
+    bottomFrac: Float,
+  ) {
     val sess = _session.value ?: return
+    val currentLayer =
+      _pages.value
+        .getOrNull(_currentPageIndex.value)
+        ?.layers
+        ?.filterIsInstance<PdfEditLayer.ImageLayer>()
+        ?.firstOrNull { it.id == layerId }
+        ?: return
     viewModelScope.launch {
       try {
-        val (file, _) = editorEngine.stageImageToSession(sess.sessionDir, uri)
-        val insertIdx = (_currentPageIndex.value + 1).coerceIn(0, _pages.value.size)
-        pushSnapshotAndUpdate(newSelectedPage = insertIdx) { list ->
-          list.toMutableList().apply {
-            add(insertIdx, EditorPageSpec(originalPageIndex = null, insertedImagePath = file.absolutePath))
+        val cropped =
+          editorEngine.cropImageAsset(
+            sessionDir = sess.sessionDir,
+            sourceImagePath = currentLayer.cachedImagePath,
+            leftFrac = leftFrac,
+            topFrac = topFrac,
+            rightFrac = rightFrac,
+            bottomFrac = bottomFrac,
+          )
+        if (cropped != null) {
+          val (newFile, newAspect) = cropped
+          updateLayerWithUndo(
+            currentLayer.copy(
+              cachedImagePath = newFile.absolutePath,
+              aspectRatio = newAspect,
+            )
+          )
+          _statusMessage.value = "Image cropped"
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (t: Throwable) {
+        _statusMessage.value = t.localizedMessage ?: "Could not crop image."
+      }
+    }
+  }
+
+  fun insertImagePageAfterCurrent(uri: Uri) {
+    val insertIdx = (_currentPageIndex.value + 1).coerceIn(0, _pages.value.size)
+    insertImagePagesAt(insertIdx, listOf(uri))
+  }
+
+  fun insertImagePagesAt(insertIndex: Int, uris: List<Uri>) {
+    val sess = _session.value ?: return
+    if (uris.isEmpty()) return
+    viewModelScope.launch {
+      try {
+        val stagedSpecs =
+          uris.map { uri ->
+            val (file, _) = editorEngine.stageImageToSession(sess.sessionDir, uri)
+            EditorPageSpec(originalPageIndex = null, insertedImagePath = file.absolutePath)
           }
+        val clampedIdx = insertIndex.coerceIn(0, _pages.value.size)
+        pushSnapshotAndUpdate(newSelectedPage = clampedIdx) { list ->
+          list.toMutableList().apply { addAll(clampedIdx, stagedSpecs) }
         }
         refreshCurrentPageRender()
-        _statusMessage.value = "Inserted image page at page ${insertIdx + 1}"
+        _statusMessage.value =
+          if (stagedSpecs.size == 1) "Inserted image page at page ${clampedIdx + 1}"
+          else "Inserted ${stagedSpecs.size} image pages at page ${clampedIdx + 1}"
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
@@ -453,15 +1078,49 @@ class EditPdfViewModel(
     }
   }
 
+  fun replacePageWithImage(index: Int, uri: Uri) {
+    val sess = _session.value ?: return
+    if (index !in _pages.value.indices) return
+    viewModelScope.launch {
+      try {
+        val (file, _) = editorEngine.stageImageToSession(sess.sessionDir, uri)
+        pushSnapshotAndUpdate(newSelectedPage = index) { list ->
+          list.mapIndexed { idx, spec ->
+            if (idx == index) {
+              EditorPageSpec(
+                originalPageIndex = null,
+                insertedImagePath = file.absolutePath,
+                rotationDeltaDegrees = 0,
+              )
+            } else {
+              spec
+            }
+          }
+        }
+        refreshCurrentPageRender()
+        _statusMessage.value = "Replaced page ${index + 1} with selected image"
+      } catch (e: CancellationException) {
+        throw e
+      } catch (t: Throwable) {
+        _statusMessage.value = t.localizedMessage ?: "Failed to replace page with image."
+      }
+    }
+  }
+
   fun insertBlankPageAfterCurrent() {
     val insertIdx = (_currentPageIndex.value + 1).coerceIn(0, _pages.value.size)
-    pushSnapshotAndUpdate(newSelectedPage = insertIdx) { list ->
+    insertBlankPageAt(insertIdx)
+  }
+
+  fun insertBlankPageAt(insertIndex: Int) {
+    val clampedIdx = insertIndex.coerceIn(0, _pages.value.size)
+    pushSnapshotAndUpdate(newSelectedPage = clampedIdx) { list ->
       list.toMutableList().apply {
-        add(insertIdx, EditorPageSpec(originalPageIndex = null))
+        add(clampedIdx, EditorPageSpec(originalPageIndex = null))
       }
     }
     viewModelScope.launch { refreshCurrentPageRender() }
-    _statusMessage.value = "Inserted blank page at page ${insertIdx + 1}"
+    _statusMessage.value = "Inserted blank page at page ${clampedIdx + 1}"
   }
 
   fun rotatePage(index: Int, deltaDegrees: Int = 90) {
@@ -537,6 +1196,8 @@ class EditPdfViewModel(
       isBold = match.isBold,
       isItalic = match.isItalic,
       alignment = match.alignment,
+      lineHeightMultiplier = match.lineSpacingMultiplier,
+      importedFontId = match.importedFontId ?: span.importedFontId,
       isReplacementMask = true,
       coverColorArgb = match.backgroundColorArgb,
     )
@@ -621,16 +1282,69 @@ class EditPdfViewModel(
             aspectRatio = aspect.coerceIn(0.6f, 6f),
             rotationDegrees = rotationDegrees,
             opacity = opacity,
+            isConfirmed = false,
           ),
           selectAfter = true,
         )
-        _statusMessage.value = "Signature added — drag to reposition or resize"
+        _statusMessage.value = "Drag, resize, or rotate your signature, then tap Confirm"
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
         _statusMessage.value = t.localizedMessage ?: "Could not add signature layer."
       }
     }
+  }
+
+  fun confirmSignaturePlacement(layerId: String) {
+    pushSnapshotAndUpdate { list ->
+      list.map { spec ->
+        spec.copy(
+          layers =
+            spec.layers.map { layer ->
+              if (layer is PdfEditLayer.SignatureLayer && layer.id == layerId) {
+                layer.copy(isConfirmed = true)
+              } else {
+                layer
+              }
+            }
+        )
+      }
+    }
+    if (_selectedLayerId.value == layerId) {
+      _selectedLayerId.value = null
+    }
+    _statusMessage.value = "Signature placement confirmed"
+  }
+
+  fun unlockSignaturePlacement(layerId: String) {
+    pushSnapshotAndUpdate { list ->
+      list.map { spec ->
+        spec.copy(
+          layers =
+            spec.layers.map { layer ->
+              if (layer is PdfEditLayer.SignatureLayer && layer.id == layerId) {
+                layer.copy(isConfirmed = false)
+              } else {
+                layer
+              }
+            }
+        )
+      }
+    }
+    _selectedLayerId.value = layerId
+    _statusMessage.value = "Drag, resize, or rotate your signature, then tap Confirm"
+  }
+
+  fun cancelUnconfirmedSignature(layerId: String) {
+    pushSnapshotAndUpdate { list ->
+      list.map { spec ->
+        spec.copy(layers = spec.layers.filterNot { it.id == layerId })
+      }
+    }
+    if (_selectedLayerId.value == layerId) {
+      _selectedLayerId.value = null
+    }
+    _statusMessage.value = "Signature placement cancelled"
   }
 
   fun buildFinalPreview() {
@@ -681,11 +1395,19 @@ class EditPdfViewModel(
         _undoStack.value = emptyList()
         _redoStack.value = emptyList()
         _statusMessage.value = "Saved \"${saved.displayName}\" to Pocket PDF Library"
+        notificationManager?.notifyExportComplete(
+          fileName = saved.displayName,
+          detail = "Edited copy saved to library (${saved.pageCount} pages).",
+          pdfId = saved.id,
+          filePath = saved.filePath,
+        )
         onSaved(saved)
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
-        _statusMessage.value = t.localizedMessage ?: "Could not save edited PDF."
+        val msg = t.localizedMessage ?: "Could not save edited PDF."
+        _statusMessage.value = msg
+        notificationManager?.notifyProcessingError("Save Edited PDF", msg)
       } finally {
         _isBusyBuilding.value = false
       }
@@ -709,11 +1431,21 @@ class EditPdfViewModel(
         _undoStack.value = emptyList()
         _redoStack.value = emptyList()
         _statusMessage.value = "Saved edited PDF to selected location"
+        notificationManager?.notifyExportComplete(
+          fileName = sess.displayName.ifBlank { "Edited Document" },
+          detail = "Edited PDF exported to device storage.",
+          pdfId = sess.managedPdfId,
+          destination =
+            if (sess.managedPdfId != null) NotificationDestinationType.PDF_VIEWER
+            else NotificationDestinationType.FILES,
+        )
         onSaved()
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
-        _statusMessage.value = t.localizedMessage ?: "Could not write to destination URI."
+        val msg = t.localizedMessage ?: "Could not write to destination URI."
+        _statusMessage.value = msg
+        notificationManager?.notifyProcessingError("Export Edited PDF", msg)
       } finally {
         _isBusyBuilding.value = false
       }
@@ -735,14 +1467,27 @@ class EditPdfViewModel(
         }
         val updated = pdfRepository.overwriteManagedPdfFile(id, tempBuilt)
         tempBuilt.delete()
+        editorEngine.clearWorkspaceDraft(sess)
+        basePageCache.evictAll()
+        spansCache.evictAll()
+        analysisCache.evictAll()
+        _hasRestoredDraft.value = false
         _undoStack.value = emptyList()
         _redoStack.value = emptyList()
         _statusMessage.value = "Updated \"${updated.displayName}\""
+        notificationManager?.notifyExportComplete(
+          fileName = updated.displayName,
+          detail = "Updated document saved (${updated.pageCount} pages).",
+          pdfId = updated.id,
+          filePath = updated.filePath,
+        )
         onSaved(updated)
       } catch (e: CancellationException) {
         throw e
       } catch (t: Throwable) {
-        _statusMessage.value = t.localizedMessage ?: "Failed to update original PDF."
+        val msg = t.localizedMessage ?: "Failed to update original PDF."
+        _statusMessage.value = msg
+        notificationManager?.notifyProcessingError("Update Original PDF", msg)
       } finally {
         _isBusyBuilding.value = false
       }
@@ -754,6 +1499,7 @@ class EditPdfViewModel(
     prefetchJob?.cancel()
     basePageCache.evictAll()
     spansCache.evictAll()
+    analysisCache.evictAll()
     clearPreview()
     editorEngine.cleanupSession(_session.value?.sessionDir)
     super.onCleared()
@@ -766,6 +1512,7 @@ class EditPdfViewModel(
         application = app,
         pdfRepository = app.pdfRepository,
         editorEngine = PdfEditorEngine(app.applicationContext),
+        notificationManager = app.notificationManager,
       ) as T
     }
   }

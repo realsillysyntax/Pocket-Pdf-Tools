@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 class PdfRepository(
   private val pdfDao: ManagedPdfDao,
   private val pdfEngine: PdfEngine,
+  private val imageProjectStore: ImageToPdfProjectStore? = null,
 ) {
   val allPdfs: Flow<List<ManagedPdfEntity>> = pdfDao.observeAllPdfs()
 
@@ -21,6 +22,8 @@ class PdfRepository(
   }
 
   suspend fun getPdfById(id: Long): ManagedPdfEntity? = pdfDao.getPdfById(id)
+
+  suspend fun countPdfs(): Int = pdfDao.countPdfs()
 
   suspend fun importPdf(uri: Uri): ManagedPdfEntity {
     val (file, _) = pdfEngine.importPdfFromUri(uri)
@@ -44,10 +47,41 @@ class PdfRepository(
   suspend fun createAdvancedPdfFromImages(
     items: List<EditablePdfImage>,
     settings: ImageToPdfSettings,
+    existingProjectId: String? = null,
+    overwriteTargetPdf: ManagedPdfEntity? = null,
   ): ManagedPdfEntity {
-    val file = pdfEngine.createAdvancedImagesToPdf(items, settings)
-    return registerFile(file)
+    val savedEntity: ManagedPdfEntity =
+      if (overwriteTargetPdf != null) {
+        val targetFile = File(overwriteTargetPdf.filePath)
+        pdfEngine.createAdvancedImagesToPdfAtTarget(items, settings, targetFile)
+        val count = pdfEngine.getPageCount(targetFile)
+        val updated =
+          overwriteTargetPdf.copy(
+            pageCount = count,
+            fileSizeBytes = targetFile.length(),
+            modifiedAtMs = System.currentTimeMillis(),
+          )
+        pdfDao.updatePdf(updated)
+        updated
+      } else {
+        val file = pdfEngine.createAdvancedImagesToPdf(items, settings)
+        registerFile(file)
+      }
+    imageProjectStore?.saveOrUpdateProject(
+      projectId = if (overwriteTargetPdf != null) existingProjectId else null,
+      managedPdfId = savedEntity.id,
+      pdfFilePath = savedEntity.filePath,
+      items = items,
+      settings = settings,
+    )
+    return savedEntity
   }
+
+  suspend fun getImageProjectForPdf(pdf: ManagedPdfEntity): ImageProjectRecord? =
+    imageProjectStore?.findProjectForPdf(pdf.id, pdf.filePath)
+
+  suspend fun getImageProjectById(projectId: String): ImageProjectRecord? =
+    imageProjectStore?.findProjectById(projectId)
 
   suspend fun createIdCardPdf(frontUri: Uri?, backUri: Uri?, outputName: String): ManagedPdfEntity {
     val file = pdfEngine.createIdCardPdf(frontUri, backUri, outputName)
@@ -131,9 +165,19 @@ class PdfRepository(
     signatureBitmap: Bitmap,
     normX: Float = 0.72f,
     normY: Float = 0.84f,
+    widthFraction: Float = 0.28f,
+    rotationDegrees: Float = 0f,
   ) {
     val file = File(pdf.filePath)
-    pdfEngine.applySignatureBitmap(file, pageIndex, signatureBitmap, normX, normY)
+    pdfEngine.applySignatureBitmap(
+      sourceFile = file,
+      pageIndex = pageIndex,
+      signatureBitmap = signatureBitmap,
+      normCenterX = normX,
+      normCenterY = normY,
+      widthFraction = widthFraction,
+      rotationDegrees = rotationDegrees,
+    )
     pdfEngine.invalidateFileCache(file)
     pdfDao.updatePdf(
       pdf.copy(fileSizeBytes = file.length(), modifiedAtMs = System.currentTimeMillis())
@@ -231,9 +275,16 @@ class PdfRepository(
   suspend fun renamePdf(pdf: ManagedPdfEntity, newNameRaw: String) {
     val cleanBase = newNameRaw.replace(Regex("[^A-Za-z0-9._ -]"), "_").trim()
     if (cleanBase.isBlank()) return
-    val finalName = if (cleanBase.lowercase().endsWith(".pdf")) cleanBase else "$cleanBase.pdf"
+    val format = com.example.document.DocumentFormat.fromManagedEntity(pdf)
+    val ext = format.extension.ifBlank { "pdf" }
+    val finalName =
+      if (cleanBase.lowercase().endsWith(".${ext.lowercase()}")) cleanBase
+      else "$cleanBase.$ext"
     val oldFile = File(pdf.filePath)
-    val targetFile = File(oldFile.parentFile ?: pdfEngine.pdfDirectory, finalName)
+    val fallbackDir =
+      if (format == com.example.document.DocumentFormat.PDF) pdfEngine.pdfDirectory
+      else pdfEngine.documentsDirectory
+    val targetFile = File(oldFile.parentFile ?: fallbackDir, finalName)
     if (oldFile.exists() && !targetFile.exists()) {
       pdfEngine.invalidateFileCache(oldFile)
       oldFile.renameTo(targetFile)
@@ -244,6 +295,12 @@ class PdfRepository(
           modifiedAtMs = System.currentTimeMillis(),
         )
       )
+      imageProjectStore?.updateLinkedPdfReference(
+        oldFilePath = oldFile.absolutePath,
+        newFilePath = targetFile.absolutePath,
+        newDisplayFileName = targetFile.name,
+        newPdfId = pdf.id,
+      )
     } else if (oldFile.exists()) {
       pdfDao.updatePdf(pdf.copy(displayName = finalName, modifiedAtMs = System.currentTimeMillis()))
     }
@@ -253,6 +310,7 @@ class PdfRepository(
     val file = File(pdf.filePath)
     pdfEngine.invalidateFileCache(file)
     file.delete()
+    imageProjectStore?.deleteProjectForPdf(pdf.filePath)
     pdfDao.deletePdfById(pdf.id)
   }
 
@@ -291,16 +349,89 @@ class PdfRepository(
     }
   }
 
-  suspend fun registerFile(file: File): ManagedPdfEntity {
-    val pages = pdfEngine.getPageCount(file)
+  suspend fun importDocument(uri: Uri): ManagedPdfEntity {
+    val imported = pdfEngine.importAnyDocumentFromUri(uri)
+    return registerDocumentFile(
+      file = imported.file,
+      format = imported.format,
+      sourceUriString = uri.toString(),
+    )
+  }
+
+  suspend fun convertDocumentToPdf(doc: ManagedPdfEntity): ManagedPdfEntity {
+    val format = com.example.document.DocumentFormat.fromManagedEntity(doc)
+    val converted = pdfEngine.convertAnyDocumentToPdf(File(doc.filePath), format)
+    return registerFile(converted)
+  }
+
+  suspend fun toggleFavorite(doc: ManagedPdfEntity): ManagedPdfEntity {
+    val next = !doc.isFavorite
+    pdfDao.setFavorite(doc.id, next)
+    return doc.copy(isFavorite = next)
+  }
+
+  suspend fun markDocumentOpened(id: Long) {
+    pdfDao.touchLastOpened(id, System.currentTimeMillis())
+  }
+
+  suspend fun refreshDocumentFileStats(doc: ManagedPdfEntity): ManagedPdfEntity {
+    val file = File(doc.filePath)
+    val format = com.example.document.DocumentFormat.fromManagedEntity(doc)
+    val units =
+      if (format == com.example.document.DocumentFormat.PDF) {
+        pdfEngine.getPageCount(file)
+      } else {
+        com.example.document.UniversalDocumentFacade.estimateLogicalUnitCount(file, format)
+      }
+    val updated =
+      doc.copy(
+        pageCount = units,
+        fileSizeBytes = file.length(),
+        modifiedAtMs = System.currentTimeMillis(),
+      )
+    pdfDao.updatePdf(updated)
+    return updated
+  }
+
+  suspend fun registerDocumentFile(
+    file: File,
+    format: com.example.document.DocumentFormat,
+    sourceUriString: String? = null,
+  ): ManagedPdfEntity {
+    val units =
+      if (format == com.example.document.DocumentFormat.PDF) {
+        pdfEngine.getPageCount(file)
+      } else {
+        com.example.document.UniversalDocumentFacade.estimateLogicalUnitCount(file, format)
+      }
+    val now = System.currentTimeMillis()
     val entity =
       ManagedPdfEntity(
         displayName = file.name,
         filePath = file.absolutePath,
-        pageCount = pages,
+        pageCount = units,
         fileSizeBytes = file.length(),
+        createdAtMs = now,
+        modifiedAtMs = now,
+        mimeType = format.primaryMimeType,
+        documentFormat = format.name,
+        sourceUriString = sourceUriString,
+        isFavorite = false,
+        lastOpenedAtMs = now,
       )
     val id = pdfDao.insertPdf(entity)
     return entity.copy(id = id)
+  }
+
+  suspend fun registerFile(file: File): ManagedPdfEntity {
+    val detected =
+      com.example.document.DocumentTypeDetector.detectFile(file).format.let {
+        if (it == com.example.document.DocumentFormat.UNSUPPORTED) {
+          com.example.document.DocumentFormat.PDF
+        } else {
+          it
+        }
+      }
+    return registerDocumentFile(file, detected)
   }
 }

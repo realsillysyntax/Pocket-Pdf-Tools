@@ -19,7 +19,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -40,6 +44,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +71,7 @@ import com.example.ui.theme.SketchStickerBadge
 import com.example.ui.theme.rememberPrefersReducedMotion
 import com.example.update.InAppUpdateUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmartInAppUpdateCard(
   state: InAppUpdateUiState,
@@ -74,6 +80,7 @@ fun SmartInAppUpdateCard(
   onRestartToInstall: () -> Unit,
   onRetryCheck: () -> Unit,
   modifier: Modifier = Modifier,
+  onViewChangelog: ((Int) -> Unit)? = null,
 ) {
   val reducedMotion = rememberPrefersReducedMotion()
   AnimatedVisibility(
@@ -205,9 +212,10 @@ fun SmartInAppUpdateCard(
               ) {
                 Column(
                   modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                   Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                   ) {
@@ -222,6 +230,36 @@ fun SmartInAppUpdateCard(
                       style = MaterialTheme.typography.labelLarge,
                       fontWeight = FontWeight.Bold,
                     )
+                    Spacer(modifier = Modifier.weight(1f))
+                    activeState.releaseNotes?.let { notes ->
+                      Text(
+                        text = "v${notes.versionName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                      )
+                    }
+                  }
+                  activeState.releaseNotes?.categorizedSections?.takeIf { it.isNotEmpty() }?.let { sections ->
+                    FlowRow(
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      sections.take(3).forEach { (category, items) ->
+                        Surface(
+                          shape = RoundedCornerShape(8.dp),
+                          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        ) {
+                          Text(
+                            text = "${category.sectionTitle} • ${items.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                          )
+                        }
+                      }
+                    }
                   }
                   activeState.whatsNewHighlights.forEach { bullet ->
                     Text(
@@ -229,6 +267,23 @@ fun SmartInAppUpdateCard(
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                  }
+                  if (onViewChangelog != null) {
+                    TextButton(
+                      onClick = { onViewChangelog(activeState.availableVersionCode) },
+                      modifier = Modifier.align(Alignment.End).testTag("update_view_changelog_button"),
+                    ) {
+                      Text(
+                        text = "View Full Changelog",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                      )
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                      )
+                    }
                   }
                 }
               }

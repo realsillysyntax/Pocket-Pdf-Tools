@@ -341,24 +341,34 @@ private fun DrawScope.drawThemeAtmosphereTexture(
     }
 
     BackgroundTextureKind.SWISS_GRID -> {
-      // Clean Bauhaus architectural drafting grid + subtle primary geometric corner block
-      val step = 36.dp.toPx()
-      val lineColor = identity.textureTint.copy(alpha = identity.textureAlpha)
-      var gx = step
-      while (gx < size.width) {
-        drawLine(lineColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 0.65.dp.toPx())
-        gx += step
-      }
-      var gy = step
-      while (gy < size.height) {
-        drawLine(lineColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 0.65.dp.toPx())
-        gy += step
-      }
+      // Alabaster Studio: ultra-clean atmospheric wash + whisper-soft top-right ambient cobalt bloom
+      val glowCenter = Offset(size.width * 0.88f, size.height * 0.08f)
+      val glowRadius = (size.maxDimension * 0.56f).coerceAtLeast(1f)
       drawCircle(
-        color = identity.heroAccentColor.copy(alpha = 0.06f),
-        radius = size.width * 0.24f,
-        center = Offset(size.width * 0.92f, size.height * 0.08f),
+        brush =
+          Brush.radialGradient(
+            colors =
+              listOf(
+                identity.glowColor.copy(alpha = if (identity.isDark) 0.11f else 0.06f),
+                Color.Transparent,
+              ),
+            center = glowCenter,
+            radius = glowRadius,
+          ),
+        radius = glowRadius,
+        center = glowCenter,
       )
+      val dotColor = identity.textureTint.copy(alpha = identity.textureAlpha * 0.65f)
+      val step = 34.dp.toPx()
+      var y = step
+      while (y < size.height) {
+        var x = step
+        while (x < size.width) {
+          drawCircle(color = dotColor, radius = 0.75.dp.toPx(), center = Offset(x, y))
+          x += step
+        }
+        y += step
+      }
     }
 
     BackgroundTextureKind.HERBARIUM_LINEN -> {
@@ -386,73 +396,70 @@ private fun DrawScope.drawThemeAtmosphereTexture(
     }
 
     BackgroundTextureKind.SKETCH_PAPER -> {
-      // Warm sketchbook dot-grid paper + terracotta margin line
-      val spacing = 22.dp.toPx()
-      val dotRadius = 1.05.dp.toPx()
-      val dotPaint = identity.textureTint.copy(alpha = identity.textureAlpha)
-
-      var y = spacing * 0.6f
+      // Warm Ivory Minimal: soft linen horizontal grain + warm corner light wash
+      val glowCenter = Offset(size.width * 0.14f, size.height * 0.08f)
+      val glowRadius = (size.maxDimension * 0.58f).coerceAtLeast(1f)
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors =
+              listOf(
+                identity.glowColor.copy(alpha = if (identity.isDark) 0.09f else 0.045f),
+                Color.Transparent,
+              ),
+            center = glowCenter,
+            radius = glowRadius,
+          ),
+        radius = glowRadius,
+        center = glowCenter,
+      )
+      val fiberColor = identity.textureTint.copy(alpha = identity.textureAlpha * 0.55f)
+      val step = 32.dp.toPx()
+      var y = step
       while (y < size.height) {
-        var x = spacing * 0.6f
-        while (x < size.width) {
-          drawCircle(color = dotPaint, radius = dotRadius, center = Offset(x, y))
-          x += spacing
-        }
-        y += spacing
-      }
-
-      val marginX = 20.dp.toPx()
-      if (size.width > marginX * 4f) {
-        drawLine(
-          color = identity.heroAccentColor.copy(alpha = 0.12f),
-          start = Offset(marginX, 0f),
-          end = Offset(marginX, size.height),
-          strokeWidth = 1.dp.toPx(),
-        )
+        drawLine(fiberColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.45.dp.toPx())
+        y += step
       }
     }
 
     BackgroundTextureKind.CANVAS_WEAVE -> {
-      // Gallery gouache fine cross-linen weave + quiet frame margin line
-      val weaveStep = 24.dp.toPx()
-      val vColor = identity.textureTint.copy(alpha = identity.textureAlpha * 0.45f)
-      val hColor = secondaryAccent.copy(alpha = identity.textureAlpha * 0.35f)
-      var x = weaveStep
-      while (x < size.width) {
-        drawLine(vColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 0.5.dp.toPx())
-        x += weaveStep
-      }
-      var y = weaveStep
-      while (y < size.height) {
-        drawLine(hColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.5.dp.toPx())
-        y += weaveStep
-      }
+      // Obsidian Indigo: sleek radial indigo aura + subtle ambient depth
+      val glowCenter = Offset(size.width * 0.84f, size.height * 0.10f)
+      val glowRadius = (size.maxDimension * 0.62f).coerceAtLeast(1f)
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors =
+              listOf(
+                identity.glowColor.copy(alpha = if (identity.isDark) 0.14f else 0.07f),
+                secondaryAccent.copy(alpha = if (identity.isDark) 0.04f else 0.02f),
+                Color.Transparent,
+              ),
+            center = glowCenter,
+            radius = glowRadius,
+          ),
+        radius = glowRadius,
+        center = glowCenter,
+      )
     }
 
     BackgroundTextureKind.CYANOTYPE_PAPER -> {
-      // Crisp Prussian blue architectural blueprint grid + subtle margin crop marks
-      val gridStep = 26.dp.toPx()
-      val gridColor = identity.textureTint.copy(alpha = identity.textureAlpha * 0.55f)
-      var gx = gridStep
-      while (gx < size.width) {
-        drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 0.65.dp.toPx())
-        gx += gridStep
-      }
-      var gy = gridStep
-      while (gy < size.height) {
-        drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 0.65.dp.toPx())
-        gy += gridStep
-      }
-      val tickLen = 14.dp.toPx()
-      val margin = 12.dp.toPx()
-      val markColor = identity.textureTint.copy(alpha = 0.24f)
-      drawLine(markColor, Offset(margin, margin), Offset(margin + tickLen, margin), strokeWidth = 1.dp.toPx())
-      drawLine(markColor, Offset(margin, margin), Offset(margin, margin + tickLen), strokeWidth = 1.dp.toPx())
-      drawLine(
-        markColor,
-        Offset(size.width - margin - tickLen, size.height - margin),
-        Offset(size.width - margin, size.height - margin),
-        strokeWidth = 1.dp.toPx(),
+      // Midnight Sapphire: serene architectural wash + whisper-quiet corner radial glow
+      val glowCenter = Offset(size.width * 0.90f, size.height * 0.09f)
+      val glowRadius = (size.maxDimension * 0.60f).coerceAtLeast(1f)
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors =
+              listOf(
+                identity.glowColor.copy(alpha = if (identity.isDark) 0.14f else 0.06f),
+                Color.Transparent,
+              ),
+            center = glowCenter,
+            radius = glowRadius,
+          ),
+        radius = glowRadius,
+        center = glowCenter,
       )
     }
   }
@@ -493,43 +500,21 @@ fun SketchCard(
 
   val resolvedCornerRadius = cornerRadius.takeOrElse { identity.cardCornerRadius }
   val resolvedStrokeWidth = strokeWidth.takeOrElse { identity.cardStrokeWidth }
-  val resolvedShadowOffset =
-    shadowOffset.takeOrElse { identity.cardShadowOffset }
-      .let { requested ->
-        if (
-          identity.cardBorderMode == ThemeCardBorderMode.HAND_INKED_SKETCH ||
-          identity.cardBorderMode == ThemeCardBorderMode.BAUHAUS_GRID
-        ) {
-          requested
-        } else {
-          0.dp
-        }
-      }
+  val resolvedShadowOffset = 0.dp
 
   val resolvedOutlineColor =
     when (identity.cardBorderMode) {
-      ThemeCardBorderMode.HAND_INKED_SKETCH -> strokeColor
-      ThemeCardBorderMode.BAUHAUS_GRID -> strokeColor.copy(alpha = if (isDark) 0.72f else 0.82f)
-      ThemeCardBorderMode.GOUACHE_FRAME -> identity.accentRimColor.copy(alpha = 0.78f)
-      ThemeCardBorderMode.CYANOTYPE_PLATE -> identity.accentRimColor.copy(alpha = 0.82f)
+      ThemeCardBorderMode.HAND_INKED_SKETCH -> strokeColor.copy(alpha = if (isDark) 0.65f else 0.75f)
+      ThemeCardBorderMode.BAUHAUS_GRID -> strokeColor.copy(alpha = if (isDark) 0.65f else 0.75f)
+      ThemeCardBorderMode.GOUACHE_FRAME -> strokeColor.copy(alpha = if (isDark) 0.55f else 0.72f)
+      ThemeCardBorderMode.CYANOTYPE_PLATE -> strokeColor.copy(alpha = if (isDark) 0.60f else 0.72f)
       ThemeCardBorderMode.BOTANICAL_FOLIO -> strokeColor.copy(alpha = 0.56f)
       ThemeCardBorderMode.SUMI_WASH -> strokeColor.copy(alpha = if (isDark) 0.58f else 0.42f)
     }
 
-  val resolvedShadow =
-    shadowColor
-      ?: when {
-        identity.cardBorderMode == ThemeCardBorderMode.BAUHAUS_GRID ->
-          if (isDark) identity.accentRimColor.copy(alpha = 0.45f)
-          else Color(0xFF18181B).copy(alpha = 0.85f)
-        isDark -> Color.Black.copy(alpha = 0.52f)
-        else -> strokeColor.copy(alpha = 0.80f)
-      }
-
   val clipShape = identity.cardShape
   val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
   val pressScale: Float
-  val pressShift: Float
   if (interactionSource != null) {
     val isPressed by interactionSource.collectIsPressedAsState()
     val activePress = isPressed && !reducedMotion
@@ -539,17 +524,9 @@ fun SketchCard(
         reducedMotion = reducedMotion,
         label = "theme_card_press_scale",
       )
-    val animatedShift by
-      animateFloatAsStateCompat(
-        targetValue = if (activePress) 1f else 0f,
-        reducedMotion = reducedMotion,
-        label = "theme_card_press_shift",
-      )
     pressScale = animatedScale
-    pressShift = animatedShift
   } else {
     pressScale = 1f
-    pressShift = 0f
   }
 
   val interactionModifier =
@@ -573,151 +550,70 @@ fun SketchCard(
             scaleX = pressScale
             scaleY = pressScale
           }
-          if (resolvedShadowOffset > 0.dp && pressShift != 0f) {
-            val shiftPx = resolvedShadowOffset.toPx() * 0.28f * pressShift
-            translationX = shiftPx
-            translationY = shiftPx
-          }
         }
-        .padding(end = resolvedShadowOffset, bottom = resolvedShadowOffset)
         .drawWithCache {
           val radiusPx = resolvedCornerRadius.toPx()
           val strokePx = resolvedStrokeWidth.toPx()
 
           when (identity.cardBorderMode) {
             ThemeCardBorderMode.HAND_INKED_SKETCH -> {
-              val wobblePx = 1.7.dp.toPx()
-              val baseShadowOffsetPx = resolvedShadowOffset.toPx()
-              val idleShadowPath =
-                buildSketchRectPath(
-                  width = size.width,
-                  height = size.height,
-                  cornerRadiusPx = radiusPx,
-                  wobblePx = wobblePx,
-                  seed = seed,
-                  offsetX = baseShadowOffsetPx,
-                  offsetY = baseShadowOffsetPx,
-                )
-              val cardPath =
-                buildSketchRectPath(
-                  width = size.width,
-                  height = size.height,
-                  cornerRadiusPx = radiusPx,
-                  wobblePx = wobblePx,
-                  seed = seed,
-                )
-              val borderStroke =
-                Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-              onDrawBehind {
-                val activeShadowPath =
-                  if (pressShift == 0f) {
-                    idleShadowPath
-                  } else {
-                    val offsetPx = baseShadowOffsetPx * (1f - 0.35f * pressShift)
-                    buildSketchRectPath(
-                      width = size.width,
-                      height = size.height,
-                      cornerRadiusPx = radiusPx,
-                      wobblePx = wobblePx,
-                      seed = seed,
-                      offsetX = offsetPx,
-                      offsetY = offsetPx,
-                    )
-                  }
-                drawPath(path = activeShadowPath, color = resolvedShadow)
-                drawPath(path = cardPath, color = containerColor)
-                drawPath(path = cardPath, color = resolvedOutlineColor, style = borderStroke)
-              }
-            }
-
-            ThemeCardBorderMode.BAUHAUS_GRID -> {
+              // Warm Ivory Minimal: clean rounded card + subtle ambient lift
               val cr = CornerRadius(radiusPx, radiusPx)
-              val baseShadowPx = resolvedShadowOffset.toPx()
+              val dropY = if (isDark) 2.5.dp.toPx() else 1.8.dp.toPx()
+              val dropColor = if (isDark) Color.Black.copy(alpha = 0.22f) else Color(0xFF1C1917).copy(alpha = 0.045f)
               val borderStroke = Stroke(width = strokePx)
-              val barWidth = 18.dp.toPx().coerceAtMost(size.width * 0.22f)
-              val barHeight = 3.dp.toPx()
-              val barStartX = radiusPx + 4.dp.toPx()
-              val barColor = identity.heroAccentColor
-              onDrawBehind {
-                if (baseShadowPx > 0.5f) {
-                  val activeOffset = baseShadowPx * (1f - 0.5f * pressShift)
-                  drawRoundRect(
-                    color = resolvedShadow,
-                    topLeft = Offset(activeOffset, activeOffset),
-                    size = size,
-                    cornerRadius = cr,
-                  )
-                }
-                drawRoundRect(
-                  color = containerColor,
-                  topLeft = Offset.Zero,
-                  size = size,
-                  cornerRadius = cr,
-                )
-                drawRoundRect(
-                  color = resolvedOutlineColor,
-                  topLeft = Offset.Zero,
-                  size = size,
-                  cornerRadius = cr,
-                  style = borderStroke,
-                )
-                drawRect(
-                  color = barColor,
-                  topLeft = Offset(barStartX, 0f),
-                  size = Size(barWidth, barHeight),
-                )
-              }
-            }
-
-            ThemeCardBorderMode.CYANOTYPE_PLATE -> {
-              val majCut = 8.dp.toPx()
-              val minCut = 2.dp.toPx()
-              val platePath =
-                buildChamferedPath(
-                  width = size.width,
-                  height = size.height,
-                  majorCutPx = majCut,
-                  minorCutPx = minCut,
-                )
-              val borderStroke = Stroke(width = strokePx)
-              val accentLen = 14.dp.toPx().coerceAtMost(size.width * 0.24f)
-              val accentY = 1.dp.toPx()
-              val accentStrokeWidth = 1.8.dp.toPx()
-              val tickColor = identity.accentRimColor.copy(alpha = 0.90f)
-              onDrawBehind {
-                drawPath(path = platePath, color = containerColor)
-                drawPath(path = platePath, color = resolvedOutlineColor, style = borderStroke)
-                drawLine(
-                  color = tickColor,
-                  start = Offset(majCut + 2.dp.toPx(), accentY),
-                  end = Offset(majCut + accentLen, accentY),
-                  strokeWidth = accentStrokeWidth,
-                )
-              }
-            }
-
-            ThemeCardBorderMode.GOUACHE_FRAME -> {
-              val cr = CornerRadius(radiusPx, radiusPx)
-              val matInset = 4.dp.toPx()
-              val innerCr = CornerRadius((radiusPx - matInset).coerceAtLeast(2f), (radiusPx - matInset).coerceAtLeast(2f))
-              val borderStroke = Stroke(width = strokePx)
-              val innerStroke = Stroke(width = 0.75.dp.toPx())
-              val innerCol = resolvedOutlineColor.copy(alpha = 0.34f)
-              val dropY = if (isDark) 3.dp.toPx() else 2.dp.toPx()
-              val dropColor = if (isDark) Color.Black.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.05f)
               onDrawBehind {
                 drawRoundRect(color = dropColor, topLeft = Offset(0f, dropY), size = size, cornerRadius = cr)
                 drawRoundRect(color = containerColor, topLeft = Offset.Zero, size = size, cornerRadius = cr)
                 drawRoundRect(color = resolvedOutlineColor, topLeft = Offset.Zero, size = size, cornerRadius = cr, style = borderStroke)
-                if (size.width > matInset * 4f && size.height > matInset * 4f) {
-                  drawRoundRect(
-                    color = innerCol,
-                    topLeft = Offset(matInset, matInset),
-                    size = Size(size.width - matInset * 2f, size.height - matInset * 2f),
-                    cornerRadius = innerCr,
-                    style = innerStroke,
-                  )
-                }
+              }
+            }
+
+            ThemeCardBorderMode.BAUHAUS_GRID -> {
+              // Alabaster Studio: crisp gallery card + whisper hairline border
+              val cr = CornerRadius(radiusPx, radiusPx)
+              val dropY = if (isDark) 2.dp.toPx() else 1.5.dp.toPx()
+              val dropColor = if (isDark) Color.Black.copy(alpha = 0.24f) else Color(0xFF0F172A).copy(alpha = 0.04f)
+              val borderStroke = Stroke(width = strokePx)
+              onDrawBehind {
+                drawRoundRect(color = dropColor, topLeft = Offset(0f, dropY), size = size, cornerRadius = cr)
+                drawRoundRect(color = containerColor, topLeft = Offset.Zero, size = size, cornerRadius = cr)
+                drawRoundRect(color = resolvedOutlineColor, topLeft = Offset.Zero, size = size, cornerRadius = cr, style = borderStroke)
+              }
+            }
+
+            ThemeCardBorderMode.CYANOTYPE_PLATE -> {
+              // Midnight Sapphire: crisp modern rounded architectural card
+              val cr = CornerRadius(radiusPx, radiusPx)
+              val dropY = if (isDark) 2.5.dp.toPx() else 1.8.dp.toPx()
+              val dropColor = if (isDark) Color.Black.copy(alpha = 0.28f) else Color(0xFF0F4C81).copy(alpha = 0.05f)
+              val borderStroke = Stroke(width = strokePx)
+              onDrawBehind {
+                drawRoundRect(color = dropColor, topLeft = Offset(0f, dropY), size = size, cornerRadius = cr)
+                drawRoundRect(color = containerColor, topLeft = Offset.Zero, size = size, cornerRadius = cr)
+                drawRoundRect(color = resolvedOutlineColor, topLeft = Offset.Zero, size = size, cornerRadius = cr, style = borderStroke)
+              }
+            }
+
+            ThemeCardBorderMode.GOUACHE_FRAME -> {
+              // Obsidian Indigo: sleek glass-bordered rounded card with subtle top rim sheen
+              val cr = CornerRadius(radiusPx, radiusPx)
+              val dropY = if (isDark) 3.dp.toPx() else 2.dp.toPx()
+              val dropColor = if (isDark) Color.Black.copy(alpha = 0.30f) else Color(0xFF0F172A).copy(alpha = 0.045f)
+              val borderStroke = Stroke(width = strokePx)
+              val sheenCol =
+                if (isDark) Color.White.copy(alpha = 0.08f)
+                else Color.White.copy(alpha = 0.65f)
+              onDrawBehind {
+                drawRoundRect(color = dropColor, topLeft = Offset(0f, dropY), size = size, cornerRadius = cr)
+                drawRoundRect(color = containerColor, topLeft = Offset.Zero, size = size, cornerRadius = cr)
+                drawRoundRect(color = resolvedOutlineColor, topLeft = Offset.Zero, size = size, cornerRadius = cr, style = borderStroke)
+                drawLine(
+                  color = sheenCol,
+                  start = Offset(radiusPx, 0.75.dp.toPx()),
+                  end = Offset((size.width - radiusPx).coerceAtLeast(radiusPx), 0.75.dp.toPx()),
+                  strokeWidth = 0.75.dp.toPx(),
+                )
               }
             }
 
@@ -798,94 +694,18 @@ fun SketchStickerBadge(
   content: @Composable BoxScope.() -> Unit,
 ) {
   val identity = LocalPocketThemeIdentity.current
-  val effectiveTilt =
-    if (identity.cardBorderMode == ThemeCardBorderMode.HAND_INKED_SKETCH) {
-      if (tiltDegrees.isNaN()) identity.badgeTiltDegrees else tiltDegrees
-    } else {
-      0f
-    }
 
   Box(
     modifier =
       modifier
-        .graphicsLayer { if (effectiveTilt != 0f) rotationZ = effectiveTilt }
         .drawWithCache {
           val radiusPx = identity.badgeRadius.toPx()
-          when (identity.cardBorderMode) {
-            ThemeCardBorderMode.HAND_INKED_SKETCH -> {
-              val wobble = 1.25.dp.toPx()
-              val path =
-                buildSketchRectPath(
-                  width = size.width,
-                  height = size.height,
-                  cornerRadiusPx = radiusPx,
-                  wobblePx = wobble,
-                  seed = seed,
-                )
-              val shadowPath =
-                buildSketchRectPath(
-                  width = size.width,
-                  height = size.height,
-                  cornerRadiusPx = radiusPx,
-                  wobblePx = wobble,
-                  seed = seed,
-                  offsetX = 1.6.dp.toPx(),
-                  offsetY = 1.6.dp.toPx(),
-                )
-              val shadowCol = strokeColor.copy(alpha = 0.45f)
-              val borderStroke =
-                Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-              onDrawBehind {
-                drawPath(path = shadowPath, color = shadowCol)
-                drawPath(path = path, color = containerColor)
-                drawPath(path = path, color = strokeColor, style = borderStroke)
-              }
-            }
-
-            ThemeCardBorderMode.CYANOTYPE_PLATE -> {
-              val platePath =
-                buildChamferedPath(
-                  width = size.width,
-                  height = size.height,
-                  majorCutPx = 6.dp.toPx(),
-                  minorCutPx = 2.dp.toPx(),
-                )
-              val borderCol = identity.accentRimColor.copy(alpha = 0.78f)
-              val borderStroke = Stroke(width = 1.1.dp.toPx())
-              onDrawBehind {
-                drawPath(path = platePath, color = containerColor)
-                drawPath(path = platePath, color = borderCol, style = borderStroke)
-              }
-            }
-
-            ThemeCardBorderMode.BAUHAUS_GRID -> {
-              val cr = CornerRadius(radiusPx, radiusPx)
-              val borderStroke = Stroke(width = 1.25.dp.toPx())
-              val borderCol = strokeColor.copy(alpha = 0.78f)
-              onDrawBehind {
-                drawRoundRect(
-                  color = borderCol.copy(alpha = 0.35f),
-                  topLeft = Offset(1.5.dp.toPx(), 1.5.dp.toPx()),
-                  size = size,
-                  cornerRadius = cr,
-                )
-                drawRoundRect(color = containerColor, cornerRadius = cr)
-                drawRoundRect(color = borderCol, cornerRadius = cr, style = borderStroke)
-              }
-            }
-
-            else -> {
-              val cr = CornerRadius(radiusPx, radiusPx)
-              val borderCol =
-                strokeColor.copy(
-                  alpha = if (identity.cardBorderMode == ThemeCardBorderMode.GOUACHE_FRAME) 0.65f else 0.44f
-                )
-              val borderStroke = Stroke(width = 1.dp.toPx())
-              onDrawBehind {
-                drawRoundRect(color = containerColor, cornerRadius = cr)
-                drawRoundRect(color = borderCol, cornerRadius = cr, style = borderStroke)
-              }
-            }
+          val cr = CornerRadius(radiusPx, radiusPx)
+          val borderCol = strokeColor.copy(alpha = 0.44f)
+          val borderStroke = Stroke(width = 1.dp.toPx())
+          onDrawBehind {
+            drawRoundRect(color = containerColor, cornerRadius = cr)
+            drawRoundRect(color = borderCol, cornerRadius = cr, style = borderStroke)
           }
         },
     content = content,
@@ -913,26 +733,20 @@ fun SketchDivider(
           val yMid = size.height * 0.5f
           when (identity.dividerMode) {
             ThemeDividerMode.INK_WAVE -> {
-              val amp = 1.35.dp.toPx()
-              val segments = 8
-              val step = size.width / segments.toFloat()
-              val path = Path().apply {
-                moveTo(0f, yMid)
-                for (i in 0 until segments) {
-                  val x1 = i * step + step * 0.5f
-                  val x2 = (i + 1) * step
-                  val dir = if ((i + seed) % 2 == 0) 1f else -1f
-                  val yControl = yMid + dir * amp * (0.65f + 0.35f * sin((i + seed) * 1.7f))
-                  quadraticTo(x1, yControl, x2, yMid + dir * amp * 0.15f)
-                }
-              }
-              val stroke =
-                Stroke(
-                  width = strokeWidth.toPx(),
-                  cap = StrokeCap.Round,
-                  join = StrokeJoin.Round,
+              val brush =
+                Brush.horizontalGradient(
+                  colors =
+                    listOf(
+                      Color.Transparent,
+                      color.copy(alpha = 0.50f),
+                      identity.heroAccentColor.copy(alpha = 0.40f),
+                      Color.Transparent,
+                    ),
                 )
-              onDrawBehind { drawPath(path = path, color = color, style = stroke) }
+              val w = 1.dp.toPx()
+              onDrawBehind {
+                drawLine(brush = brush, start = Offset(0f, yMid), end = Offset(size.width, yMid), strokeWidth = w)
+              }
             }
 
             ThemeDividerMode.BOTANICAL_VINE -> {
@@ -948,41 +762,44 @@ fun SketchDivider(
             }
 
             ThemeDividerMode.GALLERY_DOUBLE_RULE -> {
-              val gap = 1.2.dp.toPx()
-              val outerCol = identity.accentRimColor.copy(alpha = 0.52f)
-              val innerCol = color.copy(alpha = 0.30f)
-              val wOuter = 1.1.dp.toPx()
-              val wInner = 0.7.dp.toPx()
+              val brush =
+                Brush.horizontalGradient(
+                  colors =
+                    listOf(
+                      Color.Transparent,
+                      color.copy(alpha = 0.45f),
+                      identity.glowColor.copy(alpha = 0.38f),
+                      Color.Transparent,
+                    ),
+                )
+              val w = 1.dp.toPx()
               onDrawBehind {
-                drawLine(outerCol, Offset(0f, yMid - gap), Offset(size.width, yMid - gap), strokeWidth = wOuter)
-                drawLine(innerCol, Offset(size.width * 0.08f, yMid + gap), Offset(size.width * 0.92f, yMid + gap), strokeWidth = wInner)
+                drawLine(brush = brush, start = Offset(0f, yMid), end = Offset(size.width, yMid), strokeWidth = w)
               }
             }
 
             ThemeDividerMode.DRAFTING_TICKS -> {
-              val notch = 16.dp.toPx()
-              val rimColor = identity.accentRimColor.copy(alpha = 0.65f)
-              val accentColor = identity.heroAccentColor.copy(alpha = 0.9f)
-              val leftStart = Offset(0f, yMid)
-              val leftEnd = Offset((size.width - notch * 1.5f).coerceAtLeast(0f), yMid)
-              val rightStart = Offset((size.width - notch).coerceAtLeast(0f), yMid)
-              val rightEnd = Offset(size.width, yMid)
-              val w1 = 1.dp.toPx()
-              val w2 = 1.8.dp.toPx()
+              val brush =
+                Brush.horizontalGradient(
+                  colors =
+                    listOf(
+                      Color.Transparent,
+                      identity.glowColor.copy(alpha = 0.35f),
+                      color.copy(alpha = 0.45f),
+                      Color.Transparent,
+                    ),
+                )
+              val w = 1.dp.toPx()
               onDrawBehind {
-                drawLine(color = rimColor, start = leftStart, end = leftEnd, strokeWidth = w1)
-                drawLine(color = accentColor, start = rightStart, end = rightEnd, strokeWidth = w2)
+                drawLine(brush = brush, start = Offset(0f, yMid), end = Offset(size.width, yMid), strokeWidth = w)
               }
             }
 
             ThemeDividerMode.ARCHITECTURAL_RULE -> {
-              val lineCol = color.copy(alpha = 0.50f)
-              val accentCol = identity.heroAccentColor.copy(alpha = 0.85f)
-              val barW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
-              val w = 1.15.dp.toPx()
+              val lineCol = color.copy(alpha = 0.45f)
+              val w = 0.9.dp.toPx()
               onDrawBehind {
                 drawLine(color = lineCol, start = Offset(0f, yMid), end = Offset(size.width, yMid), strokeWidth = w)
-                drawLine(color = accentCol, start = Offset(0f, yMid), end = Offset(barW, yMid), strokeWidth = w * 1.8f)
               }
             }
 

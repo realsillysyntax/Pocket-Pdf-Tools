@@ -1,0 +1,240 @@
+package com.example.notifications
+
+import android.content.Intent
+import androidx.annotation.DrawableRes
+import com.example.R
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+enum class NotificationCategory(
+  val id: String,
+  val displayLabel: String,
+  val settingGroup: NotificationSettingGroup,
+  val channelSpec: NotificationChannelSpec,
+) {
+  CONVERSION(
+    id = "conversion",
+    displayLabel = "Conversion",
+    settingGroup = NotificationSettingGroup.TASK_COMPLETION,
+    channelSpec = NotificationChannelSpec.TASKS,
+  ),
+  COMPRESSION(
+    id = "compression",
+    displayLabel = "Compression",
+    settingGroup = NotificationSettingGroup.TASK_COMPLETION,
+    channelSpec = NotificationChannelSpec.TASKS,
+  ),
+  OCR(
+    id = "ocr",
+    displayLabel = "OCR",
+    settingGroup = NotificationSettingGroup.TASK_COMPLETION,
+    channelSpec = NotificationChannelSpec.TASKS,
+  ),
+  EXPORT(
+    id = "export",
+    displayLabel = "Export",
+    settingGroup = NotificationSettingGroup.TASK_COMPLETION,
+    channelSpec = NotificationChannelSpec.EXPORTS,
+  ),
+  UPDATE(
+    id = "update",
+    displayLabel = "App Update",
+    settingGroup = NotificationSettingGroup.APP_UPDATES,
+    channelSpec = NotificationChannelSpec.UPDATES,
+  ),
+  REWARD(
+    id = "reward",
+    displayLabel = "Reward & Usage",
+    settingGroup = NotificationSettingGroup.REWARDS,
+    channelSpec = NotificationChannelSpec.REWARDS,
+  ),
+  REMINDER(
+    id = "reminder",
+    displayLabel = "Reminder",
+    settingGroup = NotificationSettingGroup.REMINDERS,
+    channelSpec = NotificationChannelSpec.REMINDERS,
+  ),
+  ALERT(
+    id = "alert",
+    displayLabel = "Important Alert",
+    settingGroup = NotificationSettingGroup.TASK_COMPLETION,
+    channelSpec = NotificationChannelSpec.IMPORTANT_ALERTS,
+  );
+
+  @DrawableRes
+  fun smallIconRes(): Int =
+    when (this) {
+      CONVERSION -> R.drawable.ic_notif_convert
+      COMPRESSION -> R.drawable.ic_notif_compress
+      OCR -> R.drawable.ic_notif_ocr
+      EXPORT -> R.drawable.ic_notif_export
+      UPDATE -> R.drawable.ic_notif_update
+      REWARD -> R.drawable.ic_notif_reward
+      REMINDER -> R.drawable.ic_notif_reminder
+      ALERT -> R.drawable.ic_notif_update
+    }
+
+  companion object {
+    fun fromId(id: String?): NotificationCategory =
+      entries.firstOrNull { it.id == id } ?: CONVERSION
+  }
+}
+
+enum class NotificationSettingGroup {
+  TASK_COMPLETION,
+  APP_UPDATES,
+  REWARDS,
+  REMINDERS,
+}
+
+enum class NotificationChannelSpec(
+  val channelId: String,
+  val titleRes: Int,
+  val descriptionRes: Int,
+  val groupKey: String,
+) {
+  TASKS(
+    channelId = "pocket_pdf_tasks",
+    titleRes = R.string.notif_channel_tasks_name,
+    descriptionRes = R.string.notif_channel_tasks_desc,
+    groupKey = "com.egdarworks.pocketpdftools.TASKS",
+  ),
+  EXPORTS(
+    channelId = "pocket_pdf_exports",
+    titleRes = R.string.notif_channel_exports_name,
+    descriptionRes = R.string.notif_channel_exports_desc,
+    groupKey = "com.egdarworks.pocketpdftools.TASKS",
+  ),
+  IMPORTANT_ALERTS(
+    channelId = "pocket_pdf_important_alerts",
+    titleRes = R.string.notif_channel_alerts_name,
+    descriptionRes = R.string.notif_channel_alerts_desc,
+    groupKey = "com.egdarworks.pocketpdftools.TASKS",
+  ),
+  UPDATES(
+    channelId = "pocket_pdf_updates",
+    titleRes = R.string.notif_channel_updates_name,
+    descriptionRes = R.string.notif_channel_updates_desc,
+    groupKey = "com.egdarworks.pocketpdftools.UPDATES",
+  ),
+  REWARDS(
+    channelId = "pocket_pdf_rewards",
+    titleRes = R.string.notif_channel_rewards_name,
+    descriptionRes = R.string.notif_channel_rewards_desc,
+    groupKey = "com.egdarworks.pocketpdftools.UPDATES",
+  ),
+  REMINDERS(
+    channelId = "pocket_pdf_reminders",
+    titleRes = R.string.notif_channel_reminders_name,
+    descriptionRes = R.string.notif_channel_reminders_desc,
+    groupKey = "com.egdarworks.pocketpdftools.REMINDERS",
+  ),
+}
+
+enum class NotificationDestinationType(val id: String) {
+  PDF_VIEWER("pdf_viewer"),
+  DOCUMENT_VIEWER("document_viewer"),
+  PHOTO_OCR("photo_ocr"),
+  REWARD_CENTER("reward_center"),
+  TOOLS("tools"),
+  FILES("files"),
+  HOME_UPDATE("home_update"),
+  NOTIFICATION_CENTER("notification_center");
+
+  companion object {
+    fun fromId(id: String?): NotificationDestinationType =
+      entries.firstOrNull { it.id == id } ?: NOTIFICATION_CENTER
+  }
+}
+
+data class NotificationDeepLink(
+  val notificationId: Long,
+  val destinationType: NotificationDestinationType,
+  val pdfId: Long? = null,
+  val actionKind: String? = null,
+)
+
+object NotificationIntentContract {
+  const val EXTRA_NOTIFICATION_DB_ID = "com.example.notifications.EXTRA_NOTIF_DB_ID"
+  const val EXTRA_NOTIFICATION_TARGET = "com.example.notifications.EXTRA_NOTIF_TARGET"
+  const val EXTRA_NOTIFICATION_PDF_ID = "com.example.notifications.EXTRA_NOTIF_PDF_ID"
+  const val EXTRA_NOTIFICATION_FILE_PATH = "com.example.notifications.EXTRA_NOTIF_FILE_PATH"
+  const val EXTRA_NOTIFICATION_MIME_TYPE = "com.example.notifications.EXTRA_NOTIF_MIME_TYPE"
+  const val EXTRA_NOTIFICATION_ACTION_KIND = "com.example.notifications.EXTRA_NOTIF_ACTION_KIND"
+  const val ACTION_OPEN_NOTIFICATION_TARGET = "com.example.notifications.ACTION_OPEN_TARGET"
+  const val ACTION_MARK_NOTIFICATION_READ = "com.example.notifications.ACTION_MARK_READ"
+
+  fun populateIntent(
+    intent: Intent,
+    notificationId: Long,
+    destinationType: NotificationDestinationType,
+    pdfId: Long? = null,
+    filePath: String? = null,
+    mimeType: String? = null,
+    actionKind: String? = null,
+  ): Intent =
+    intent.apply {
+      action = ACTION_OPEN_NOTIFICATION_TARGET
+      putExtra(EXTRA_NOTIFICATION_DB_ID, notificationId)
+      putExtra(EXTRA_NOTIFICATION_TARGET, destinationType.id)
+      if (pdfId != null && pdfId > 0L) {
+        putExtra(EXTRA_NOTIFICATION_PDF_ID, pdfId)
+      }
+      if (!filePath.isNullOrBlank()) {
+        putExtra(EXTRA_NOTIFICATION_FILE_PATH, filePath)
+      }
+      if (!mimeType.isNullOrBlank()) {
+        putExtra(EXTRA_NOTIFICATION_MIME_TYPE, mimeType)
+      }
+      if (!actionKind.isNullOrBlank()) {
+        putExtra(EXTRA_NOTIFICATION_ACTION_KIND, actionKind)
+      }
+      addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+
+  fun parseIntent(intent: Intent?): NotificationDeepLink? {
+    if (intent == null) return null
+    val hasExtra =
+      intent.hasExtra(EXTRA_NOTIFICATION_TARGET) ||
+        intent.hasExtra(EXTRA_NOTIFICATION_DB_ID) ||
+        intent.action == ACTION_OPEN_NOTIFICATION_TARGET
+    if (!hasExtra) return null
+    val dbId = intent.getLongExtra(EXTRA_NOTIFICATION_DB_ID, -1L)
+    val target = NotificationDestinationType.fromId(intent.getStringExtra(EXTRA_NOTIFICATION_TARGET))
+    val pdfId = intent.getLongExtra(EXTRA_NOTIFICATION_PDF_ID, -1L).takeIf { it > 0L }
+    val actionKind = intent.getStringExtra(EXTRA_NOTIFICATION_ACTION_KIND)
+    return NotificationDeepLink(
+      notificationId = dbId,
+      destinationType = target,
+      pdfId = pdfId,
+      actionKind = actionKind,
+    )
+  }
+
+  fun clearExtras(intent: Intent?) {
+    intent?.removeExtra(EXTRA_NOTIFICATION_DB_ID)
+    intent?.removeExtra(EXTRA_NOTIFICATION_TARGET)
+    intent?.removeExtra(EXTRA_NOTIFICATION_PDF_ID)
+    intent?.removeExtra(EXTRA_NOTIFICATION_FILE_PATH)
+    intent?.removeExtra(EXTRA_NOTIFICATION_MIME_TYPE)
+    intent?.removeExtra(EXTRA_NOTIFICATION_ACTION_KIND)
+  }
+}
+
+fun formatNotificationTimestamp(
+  createdAtMs: Long,
+  nowMs: Long = System.currentTimeMillis(),
+): String {
+  val diff = (nowMs - createdAtMs).coerceAtLeast(0L)
+  val minuteMs = 60_000L
+  val hourMs = 60L * minuteMs
+  val dayMs = 24L * hourMs
+  return when {
+    diff < minuteMs -> "Just now"
+    diff < hourMs -> "${diff / minuteMs}m ago"
+    diff < dayMs -> "${diff / hourMs}h ago"
+    diff < 2 * dayMs -> "Yesterday"
+    else -> SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(createdAtMs))
+  }
+}

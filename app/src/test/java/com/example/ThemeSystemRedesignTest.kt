@@ -113,6 +113,22 @@ class ThemeSystemRedesignTest {
     val cyanotypeShapes = shapesForIdentity(identityForBuiltIn(SketchColorTheme.CYANOTYPE_STUDIO))
     val botanicalShapes = shapesForIdentity(identityForBuiltIn(SketchColorTheme.BOTANICAL_PRESS))
     assertFalse(cyanotypeShapes.medium == botanicalShapes.medium)
+
+    // Sumi Ink and Botanical Press remain preserved; the other 4 enforce clean classic modern geometry
+    assertEquals("Sumi Ink", SketchColorTheme.SUMI_INK.displayName)
+    assertEquals("Botanical Press", SketchColorTheme.BOTANICAL_PRESS.displayName)
+    assertEquals("Alabaster Studio", SketchColorTheme.BAUHAUS_PRINT.displayName)
+    assertEquals("Warm Ivory", SketchColorTheme.TERRACOTTA_ATELIER.displayName)
+    assertEquals("Obsidian Indigo", SketchColorTheme.NOCTURNE_GOUACHE.displayName)
+    assertEquals("Midnight Sapphire", SketchColorTheme.CYANOTYPE_STUDIO.displayName)
+
+    identities.forEach { id ->
+      assertEquals("${id.displayName} should have 0 wobble", 0f, id.cardWobbleDp.value, 0.001f)
+      assertEquals("${id.displayName} should have 0 hard shadow offset", 0f, id.cardShadowOffset.value, 0.001f)
+      assertEquals("${id.displayName} should have straight badges", 0f, id.badgeTiltDegrees, 0.001f)
+      assertFalse("${id.displayName} FAB should not wobble", id.fabIsWobbly)
+      assertFalse("${id.displayName} progress bar should be sleek", id.useSketchProgressBar)
+    }
   }
 
   @Test

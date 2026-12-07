@@ -32,13 +32,17 @@ import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TextFields
+import com.example.document.DocumentFamily
+import com.example.document.DocumentFormat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -242,92 +246,13 @@ fun SketchToolBadgeIcon(
       modifier
         .size(circleSize)
         .drawBehind {
-          when (identity.cardBorderMode) {
-            ThemeCardBorderMode.HAND_INKED_SKETCH -> {
-              val offsetPx = 2.dp.toPx()
-              val w = size.width - offsetPx
-              val h = size.height - offsetPx
-              val shadowPath =
-                buildSketchRectPath(
-                  width = w,
-                  height = h,
-                  cornerRadiusPx = w * 0.36f,
-                  wobblePx = 1.4.dp.toPx(),
-                  seed = seed,
-                  offsetX = offsetPx,
-                  offsetY = offsetPx,
-                )
-              drawPath(path = shadowPath, color = inkColor.copy(alpha = if (isDark) 0.4f else 0.72f))
-
-              val path =
-                buildSketchRectPath(
-                  width = w,
-                  height = h,
-                  cornerRadiusPx = w * 0.36f,
-                  wobblePx = 1.4.dp.toPx(),
-                  seed = seed,
-                )
-              drawPath(path = path, color = circleBg)
-              drawPath(
-                path = path,
-                color = inkColor,
-                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-              )
-            }
-
-            ThemeCardBorderMode.CYANOTYPE_PLATE -> {
-              val plate =
-                buildChamferedPath(
-                  width = size.width,
-                  height = size.height,
-                  majorCutPx = 9.dp.toPx(),
-                  minorCutPx = 3.dp.toPx(),
-                )
-              drawPath(path = plate, color = circleBg)
-              drawPath(
-                path = plate,
-                color = identity.accentRimColor.copy(alpha = 0.80f),
-                style = Stroke(width = 1.25.dp.toPx()),
-              )
-            }
-
-            ThemeCardBorderMode.BAUHAUS_GRID -> {
-              val cr = androidx.compose.ui.geometry.CornerRadius(size.width * 0.22f, size.width * 0.22f)
-              val off = 1.8.dp.toPx()
-              drawRoundRect(
-                color = inkColor.copy(alpha = if (isDark) 0.45f else 0.72f),
-                topLeft = androidx.compose.ui.geometry.Offset(off, off),
-                size = size,
-                cornerRadius = cr,
-              )
-              drawRoundRect(color = circleBg, cornerRadius = cr)
-              drawRoundRect(
-                color = inkColor.copy(alpha = 0.80f),
-                cornerRadius = cr,
-                style = Stroke(width = 1.3.dp.toPx()),
-              )
-            }
-
-            ThemeCardBorderMode.GOUACHE_FRAME -> {
-              val cr = androidx.compose.ui.geometry.CornerRadius(size.width * 0.30f, size.width * 0.30f)
-              drawRoundRect(color = circleBg, cornerRadius = cr)
-              drawRoundRect(
-                color = identity.accentRimColor.copy(alpha = 0.65f),
-                cornerRadius = cr,
-                style = Stroke(width = 1.2.dp.toPx()),
-              )
-            }
-
-            else -> {
-              val cr = androidx.compose.ui.geometry.CornerRadius(size.width * 0.34f, size.width * 0.34f)
-              drawRoundRect(color = circleBg, cornerRadius = cr)
-              drawRoundRect(
-                color = spec.accentColor.copy(alpha = 0.32f),
-                cornerRadius = cr,
-                style = Stroke(width = 1.15.dp.toPx()),
-              )
-            }
-          }
+          val cr = androidx.compose.ui.geometry.CornerRadius(size.width * 0.34f, size.width * 0.34f)
+          drawRoundRect(color = circleBg, cornerRadius = cr)
+          drawRoundRect(
+            color = spec.accentColor.copy(alpha = if (isDark) 0.36f else 0.28f),
+            cornerRadius = cr,
+            style = Stroke(width = 1.dp.toPx()),
+          )
         },
     contentAlignment = Alignment.Center,
   ) {
@@ -421,15 +346,37 @@ fun PdfPageThumbnail(
           )
         }
         else -> {
-          Box(
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)),
-            contentAlignment = Alignment.Center,
+          val format = DocumentFormat.fromManagedEntity(pdf)
+          val (badgeColor, badgeIcon) =
+            when (format.family) {
+              DocumentFamily.PDF -> MaterialTheme.colorScheme.primary to Icons.Rounded.PictureAsPdf
+              DocumentFamily.WORD -> Color(0xFF2563EB) to Icons.Rounded.Description
+              DocumentFamily.SPREADSHEET -> Color(0xFF059669) to Icons.Rounded.TableChart
+              DocumentFamily.PRESENTATION -> Color(0xFFEA580C) to Icons.Rounded.Slideshow
+              DocumentFamily.OPENDOCUMENT -> Color(0xFF0D9488) to Icons.Rounded.Article
+              DocumentFamily.TEXT ->
+                if (format == DocumentFormat.HTML) Color(0xFF7C3AED) to Icons.Rounded.Code
+                else Color(0xFF475569) to Icons.Rounded.Article
+              DocumentFamily.IMAGE -> Color(0xFFDB2777) to Icons.Rounded.Image
+              DocumentFamily.UNSUPPORTED -> MaterialTheme.colorScheme.outline to Icons.Rounded.Description
+            }
+          Column(
+            modifier = Modifier.fillMaxSize().background(badgeColor.copy(alpha = 0.14f)).padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
           ) {
             Icon(
-              imageVector = Icons.Rounded.PictureAsPdf,
-              contentDescription = "PDF Document",
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(24.dp),
+              imageVector = badgeIcon,
+              contentDescription = format.displayLabel,
+              tint = badgeColor,
+              modifier = Modifier.size(22.dp),
+            )
+            Text(
+              text = format.shortBadge,
+              style = MaterialTheme.typography.labelSmall,
+              fontSize = 9.sp,
+              fontWeight = FontWeight.Bold,
+              color = badgeColor,
             )
           }
         }

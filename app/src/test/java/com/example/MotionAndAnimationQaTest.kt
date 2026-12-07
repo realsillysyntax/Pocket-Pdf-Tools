@@ -206,7 +206,7 @@ class MotionAndAnimationQaTest {
   }
 
   @Test
-  fun `RewardsCenterScreen animates cards and toggles reward history cleanly`() {
+  fun `RewardsCenterScreen animates cards cleanly without reward history section`() {
     val quotas =
       OnlineFeatureQuota.entries.map { feature ->
         FeatureQuotaSnapshot(
@@ -223,7 +223,6 @@ class MotionAndAnimationQaTest {
         RewardsCenterScreen(
           balances = RewardBalances(batchOcrCredits = 5),
           dailyQuotas = quotas,
-          transactions = emptyList(),
           adLoadState = AdLoadState.Ready,
           isOnline = true,
           activeTheme = SketchColorTheme.SUMI_INK,
@@ -242,12 +241,10 @@ class MotionAndAnimationQaTest {
     composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertIsDisplayed()
     composeTestRule
       .onNodeWithTag("rewards_center_screen_list")
-      .performScrollToNode(hasTestTag("rc_history_toggle_button"))
-    composeTestRule.onNodeWithTag("rc_history_toggle_button").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Hide").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("rc_history_toggle_button").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Show").assertIsDisplayed()
+      .performScrollToNode(hasTestTag("rc_daily_usage_${quotas.first().feature.id}"))
+    composeTestRule.onNodeWithTag("rc_daily_usage_${quotas.first().feature.id}").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_history_toggle_button").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Reward History", substring = true).assertDoesNotExist()
   }
 
   @Test

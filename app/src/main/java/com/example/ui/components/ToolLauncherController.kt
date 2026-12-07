@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.data.ManagedPdfEntity
+import com.example.document.DocumentFormat
 import com.example.ui.PocketPdfViewModel
 import com.example.ui.ViewerLaunchMode
 import com.example.ui.theme.LocalAppStrings
@@ -54,6 +55,7 @@ fun rememberToolLauncherController(
   onOpenPhotoToText: () -> Unit = {},
   onOpenEditPdf: (String?, Long?) -> Unit = { _, _ -> },
   onOpenBookMaker: () -> Unit = {},
+  onOpenUniversalViewer: (Long) -> Unit = {},
 ): ToolLauncherController {
   val context = LocalContext.current
   val strings = LocalAppStrings.current
@@ -73,6 +75,7 @@ fun rememberToolLauncherController(
   var idFrontUri by remember { mutableStateOf<Uri?>(null) }
   var idBackUri by remember { mutableStateOf<Uri?>(null) }
   var pendingExportPdf by remember { mutableStateOf<ManagedPdfEntity?>(null) }
+  var pendingExportMime by remember { mutableStateOf("application/pdf") }
 
   val directSinglePdfLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -206,9 +209,19 @@ fun rememberToolLauncherController(
   val exportAnyFileLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { destUri ->
       val source = viewModel.pendingExportSourceFile
+      val targetPdfId = pendingExportPdf?.id
+      val targetMime = pendingExportMime
       viewModel.pendingExportSourceFile = null
+      pendingExportPdf = null
+      pendingExportMime = "application/pdf"
       if (destUri != null && source != null && source.exists()) {
-        viewModel.exportFileToUri(source, source.name, destUri)
+        viewModel.exportFileToUri(
+          sourceFile = source,
+          displayName = source.name,
+          destinationUri = destUri,
+          pdfId = targetPdfId,
+          mimeType = targetMime,
+        )
       }
     }
 
@@ -226,6 +239,11 @@ fun rememberToolLauncherController(
   }
 
   fun executeForSinglePdf(action: PdfToolAction, pdf: ManagedPdfEntity) {
+    val fmt = DocumentFormat.fromManagedEntity(pdf)
+    if (!fmt.isPdf) {
+      onOpenUniversalViewer(pdf.id)
+      return
+    }
     when (action) {
       PdfToolAction.COMPRESS -> compressTargetPdf = pdf
       PdfToolAction.PDF_TO_JPG -> viewModel.exportPdfToJpgs(pdf)
@@ -251,12 +269,13 @@ fun rememberToolLauncherController(
       PdfToolAction.PHOTO_TO_TEXT -> onOpenPhotoToText()
       PdfToolAction.BOOK_MAKER -> onOpenBookMaker()
       PdfToolAction.SMART_SCAN -> launchSmartScanNow()
-      PdfToolAction.IMPORT_PDF -> importPdfLauncher.launch(arrayOf("application/pdf"))
+      PdfToolAction.IMPORT_PDF -> importPdfLauncher.launch(arrayOf("*/*"))
       PdfToolAction.DOCX_TO_PDF ->
         docxPickerLauncher.launch(
           arrayOf(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/msword",
+            "application/vnd.oasis.opendocument.text",
             "*/*",
           )
         )
@@ -265,6 +284,7 @@ fun rememberToolLauncherController(
           arrayOf(
             "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "application/vnd.ms-powerpoint",
+            "application/vnd.oasis.opendocument.presentation",
             "*/*",
           )
         )
@@ -300,12 +320,13 @@ fun rememberToolLauncherController(
       onNewBlankNote = { showNewNoteDialog = true },
       onSmartScan = { launchSmartScanNow() },
       onImageToPdf = { onOpenImageToPdfStudio() },
-      onImportPdf = { importPdfLauncher.launch(arrayOf("application/pdf")) },
+      onImportPdf = { importPdfLauncher.launch(arrayOf("*/*")) },
       onDocxToPdf = {
         docxPickerLauncher.launch(
           arrayOf(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/msword",
+            "application/vnd.oasis.opendocument.text",
             "*/*",
           )
         )
@@ -511,10 +532,19 @@ fun rememberToolLauncherController(
       openQuickCreate = { showQuickCreate = true },
       openFeatureRequest = { showFeatureRequestDialog = true },
       exportPdf = { pdf ->
-        pendingExportPdf = pdf
-        exportPdfLauncher.launch(pdf.displayName)
+        val fmt = DocumentFormat.fromManagedEntity(pdf)
+        if (fmt.isPdf) {
+          pendingExportPdf = pdf
+          exportPdfLauncher.launch(pdf.displayName)
+        } else {
+          pendingExportPdf = pdf
+          pendingExportMime = fmt.primaryMimeType
+          viewModel.pendingExportSourceFile = File(pdf.filePath)
+          exportAnyFileLauncher.launch(pdf.displayName)
+        }
       },
-      saveExportedFile = { file, _ ->
+      saveExportedFile = { file, mime ->
+        pendingExportMime = mime.ifBlank { "application/pdf" }
         viewModel.pendingExportSourceFile = file
         exportAnyFileLauncher.launch(file.name)
       },
