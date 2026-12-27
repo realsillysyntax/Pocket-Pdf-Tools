@@ -190,7 +190,12 @@ object Ole2BinaryReader {
     }.getOrNull()
 
   fun parseLegacyDoc(file: File): ParsedWordDocument {
-    val bytes = file.readBytes()
+    val bytes =
+      com.example.security.OfficeArchiveSecurity.readFileWithLimit(
+        file,
+        com.example.security.OfficeArchiveSecurity.MAX_RAW_ARCHIVE_BYTES.toLong(),
+        "legacy DOC file",
+      )
     val cfbf = CfbfContainer(bytes)
     val wordStream =
       cfbf.getStream("WordDocument")
@@ -352,7 +357,12 @@ object Ole2BinaryReader {
       .filter { it.isNotEmpty() && !it.startsWith("HYPERLINK ") }
 
   fun parseLegacyXls(file: File): ParsedSpreadsheet {
-    val bytes = file.readBytes()
+    val bytes =
+      com.example.security.OfficeArchiveSecurity.readFileWithLimit(
+        file,
+        com.example.security.OfficeArchiveSecurity.MAX_RAW_ARCHIVE_BYTES.toLong(),
+        "legacy XLS file",
+      )
     val cfbf = CfbfContainer(bytes)
     val workbookStream =
       cfbf.getStream("Workbook", "Book")
@@ -545,7 +555,12 @@ object Ole2BinaryReader {
   }
 
   fun parseLegacyPpt(file: File): ParsedPresentation {
-    val bytes = file.readBytes()
+    val bytes =
+      com.example.security.OfficeArchiveSecurity.readFileWithLimit(
+        file,
+        com.example.security.OfficeArchiveSecurity.MAX_RAW_ARCHIVE_BYTES.toLong(),
+        "legacy PPT file",
+      )
     val cfbf = CfbfContainer(bytes)
     val pptStream =
       cfbf.getStream("PowerPoint Document")

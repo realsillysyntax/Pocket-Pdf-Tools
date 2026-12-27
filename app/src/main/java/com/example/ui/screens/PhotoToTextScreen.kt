@@ -122,9 +122,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import com.example.ads.CreditCostConfig
+import com.example.ads.CreditFeature
+import com.example.ads.CreditReservationResult
 import com.example.ads.DailyAllowanceManager
-import com.example.ads.OnlineFeatureQuota
-import com.example.ads.QuotaConsumeResult
 import com.example.pdf.ImageAdjustments
 import com.example.pdf.ImageFilterPreset
 import com.example.pdf.OcrLanguage
@@ -147,8 +148,10 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class OcrExportFormat(val label: String, val ext: String, val mime: String) {
   TXT("TXT", "txt", "text/plain"),
@@ -171,7 +174,8 @@ fun PhotoToTextScreen(
   val reducedMotion = rememberPrefersReducedMotion()
   val allowanceManager = remember(context) { DailyAllowanceManager(context.applicationContext) }
   val projectRepository = remember(context) { OcrProjectRepository(context.applicationContext) }
-  var ocrQuotaSnapshot by remember { mutableStateOf(allowanceManager.getSnapshot(OnlineFeatureQuota.ONLINE_OCR)) }
+  val ocrCreditCost = remember(context) { CreditCostConfig.costFor(CreditFeature.ONLINE_OCR, context) }
+  var unifiedCredits by remember { mutableIntStateOf(0) }
 
   // Selected images
   val selectedUris = remember { mutableStateListOf<Uri>().apply { addAll(initialSelectedUris) } }
@@ -190,6 +194,7 @@ fun PhotoToTextScreen(
     val loaded = projectRepository.listProjects()
     savedProjects.clear()
     savedProjects.addAll(loaded)
+    unifiedCredits = runCatching { allowanceManager.getUnifiedCredits() }.getOrDefault(0)
   }
 
   // Language & Mode
@@ -474,6 +479,7 @@ fun PhotoToTextScreen(
   }
 
   fun startOcrExecution() {
+    if (isProcessing) return
     if (selectedUris.isEmpty()) {
       errorMessage = "Please select at least one photo first."
       return
@@ -486,15 +492,6 @@ fun PhotoToTextScreen(
       showOnlineConsentDialog = true
       return
     }
-    if (effectiveOnline) {
-      val consume = allowanceManager.consumeOnAccepted(OnlineFeatureQuota.ONLINE_OCR)
-      ocrQuotaSnapshot = allowanceManager.getSnapshot(OnlineFeatureQuota.ONLINE_OCR)
-      if (consume == QuotaConsumeResult.INSUFFICIENT_QUOTA) {
-        errorMessage =
-          "Today's 10 free Online OCR uses are finished and you have 0 saved credits. Open the Rewards Center on Home to earn optional credits, or switch to Offline English OCR."
-        return
-      }
-    }
 
     errorMessage = null
     isProcessing = true
@@ -505,6 +502,30 @@ fun PhotoToTextScreen(
     activeJob?.cancel()
     activeJob =
       scope.launch {
+        val operationId =
+          if (effectiveOnline) "ocr_${java.util.UUID.randomUUID()}" else null
+        var creditReserved = false
+        if (operationId != null) {
+          when (val reservation = allowanceManager.reserveForFeature(CreditFeature.ONLINE_OCR, operationId)) {
+            is CreditReservationResult.InsufficientCredits -> {
+              unifiedCredits = reservation.availableCredits
+              isProcessing = false
+              errorMessage =
+                "Not enough credits (${reservation.availableCredits} available, ${reservation.requiredCredits} required). Open Rewards Center to earn free credits, or switch to Offline English OCR."
+              return@launch
+            }
+            is CreditReservationResult.DuplicatePrevented -> {
+              unifiedCredits = reservation.remainingCredits
+              isProcessing = false
+              return@launch
+            }
+            is CreditReservationResult.Reserved -> {
+              unifiedCredits = reservation.remainingCredits
+              creditReserved = true
+            }
+          }
+        }
+
         runCatching {
           PhotoOcrEngine.recognizeBatch(
             context = context,
@@ -539,7 +560,18 @@ fun PhotoToTextScreen(
           }
         }.onFailure { err ->
           isProcessing = false
-          errorMessage = err.message ?: "OCR failed. Please try again."
+          if (creditReserved && operationId != null) {
+            withContext(NonCancellable) {
+              runCatching { allowanceManager.refundForFeature(CreditFeature.ONLINE_OCR, operationId) }
+              unifiedCredits = runCatching { allowanceManager.getUnifiedCredits() }.getOrDefault(unifiedCredits)
+            }
+          }
+          errorMessage =
+            if (creditReserved) {
+              (err.message ?: "OCR failed.") + " Credits refunded to your wallet."
+            } else {
+              err.message ?: "OCR failed. Please try again."
+            }
         }
       }
   }
@@ -932,9 +964,9 @@ fun PhotoToTextScreen(
               Text(
                 text =
                   if (!effectiveOnline) {
-                    "Offline Mode: Images stay 100% on your device. No internet required."
+                    "Offline Mode: Images stay 100% on your device. Free & offline."
                   } else if (isOnline) {
-                    "Online Mode: ${ocrQuotaSnapshot.freeRemainingToday}/${ocrQuotaSnapshot.dailyLimit} free uses left today • ${ocrQuotaSnapshot.savedCredits} saved credits."
+                    "Online OCR: $ocrCreditCost credits per scan • $unifiedCredits credits in wallet."
                   } else {
                     "You are currently offline. Switch to Offline (English) or connect to the internet."
                   },

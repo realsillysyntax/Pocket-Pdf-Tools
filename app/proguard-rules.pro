@@ -1,8 +1,6 @@
 # Pocket PDF ProGuard / R8 Keep Rules
 
-# Preserve source/line numbers cleanly for crash diagnostics without leaking filenames
--dontoptimize
--dontobfuscate
+# Preserve source/line numbers cleanly for crash retracing via mapping.txt without leaking filenames
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
@@ -37,6 +35,8 @@
 -keep class com.example.NotificationCenterRoute
 -keep class com.example.UniversalDocRoute { *; }
 -keep class com.example.WhatsNewRoute { *; }
+-keep class com.example.AboutCreditsRoute { *; }
+-keep class com.example.AccountCloudBackupRoute
 
 # Room entities & DAOs
 -keep class * extends androidx.room.RoomDatabase
@@ -46,12 +46,13 @@
     @androidx.room.* <methods>;
 }
 
-# WorkManager Workers & BroadcastReceivers
+# WorkManager Workers, Services & BroadcastReceivers
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 -keep class com.example.work.DocumentTaskWorker { *; }
 -keep class com.example.notifications.NotificationActionReceiver { *; }
+-keep class com.example.notifications.PocketPdfFirebaseMessagingService { *; }
 
 # PdfBox-Android, FontBox & Core Symmetric/Digest Crypto (excluding stripped PQC tables)
 -keep class com.tom_roush.pdfbox.** { *; }

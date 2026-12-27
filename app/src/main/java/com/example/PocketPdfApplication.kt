@@ -11,6 +11,7 @@ import com.example.ads.RewardedAdManager
 import com.example.data.PocketPdfDatabase
 import com.example.data.RewardGrantOutcome
 import com.example.data.RewardRepository
+import com.example.notifications.FcmTopicManager
 import com.example.notifications.NotificationPreferencesStore
 import com.example.notifications.SmartNotificationManager
 import com.example.pdf.PdfEngine
@@ -21,6 +22,8 @@ import com.example.perf.PerformanceTier
 import com.example.perf.TempCacheCleanup
 import com.example.permissions.PermissionsManager
 import com.example.storage.StorageAccessManager
+import com.example.support.AndroidCustomTabSupportKoriLauncher
+import com.example.support.SupportKoriLauncher
 import com.example.ui.theme.ThemeFontPrefs
 import java.io.File
 
@@ -34,6 +37,12 @@ class PocketPdfApplication : Application(), ImageLoaderFactory {
     SmartNotificationManager(
       context = this,
       notificationDao = database.appNotificationDao(),
+      preferencesStore = notificationPreferences,
+    )
+  }
+  val fcmTopicManager: FcmTopicManager by lazy {
+    FcmTopicManager(
+      context = this,
       preferencesStore = notificationPreferences,
     )
   }
@@ -54,23 +63,41 @@ class PocketPdfApplication : Application(), ImageLoaderFactory {
       notificationManager = notificationManager,
     )
   }
+  val supportKoriLauncher: SupportKoriLauncher by lazy {
+    AndroidCustomTabSupportKoriLauncher()
+  }
+  val engagementFrequencyStore: com.example.engagement.EngagementFrequencyStore by lazy {
+    com.example.engagement.EngagementFrequencyStore(this)
+  }
+  val cloudBackupCoordinator: com.example.backup.CloudBackupCoordinator by lazy {
+    com.example.backup.CloudBackupCoordinator(
+      context = this,
+      managedPdfDao = database.managedPdfDao(),
+    )
+  }
 
   val rewardedAdManager: RewardedAdManager by lazy {
     RewardedAdManager.getInstance(this) { verifiedEvent ->
       if (verifiedEvent.isPostTaskAd) {
         return@getInstance true
       }
+      val legacyCredits =
+        com.example.ads.DailyAllowanceManager(this@PocketPdfApplication)
+          .readAndClearLegacySavedCredits()
+      rewardRepository.ensureUnifiedWalletInitialized(legacySharedPrefsCredits = legacyCredits)
       val outcome = rewardRepository.recordVerifiedReward(verifiedEvent)
       val granted = outcome is RewardGrantOutcome.Granted
       if (granted) {
-        verifiedEvent.customTargetId?.let { targetId ->
+        val targetId = verifiedEvent.customTargetId
+        val isThemeUnlock = targetId?.startsWith("THEME_") == true
+        if (isThemeUnlock && targetId != null) {
           ThemeFontPrefs.unlockTargetById(this@PocketPdfApplication, targetId)
         }
         notificationManager.notifyRewardGranted(
           rewardTitle = verifiedEvent.customTitle ?: verifiedEvent.rewardType.title,
           transactionId = verifiedEvent.sessionId,
           unlockAmount = verifiedEvent.rewardType.unlockAmount,
-          isCustomUnlock = !verifiedEvent.customTargetId.isNullOrBlank(),
+          isCustomUnlock = isThemeUnlock,
         )
       }
       granted
@@ -114,6 +141,7 @@ class PocketPdfApplication : Application(), ImageLoaderFactory {
     super.onCreate()
     ThemeFontPrefs.syncFromContext(this)
     notificationManager.createNotificationChannels()
+    fcmTopicManager.syncSubscription()
     PdfBoxInitializer.prewarmAsync(this)
     TempCacheCleanup.cleanStaleTempFilesAsync(this)
   }

@@ -205,41 +205,50 @@ class ReaderAndSignatureInteractionTest {
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 1 of 3").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_page_subtitle").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("viewer_side_page_indicator").assertDoesNotExist()
+    composeTestRule.onNodeWithText("1/3").assertIsDisplayed()
 
     // Vertical drag at 1x must NOT turn page accidentally
     composeTestRule.onNodeWithTag("viewer_page_viewport").performTouchInput { swipeDown() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 1 of 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("1/3").assertIsDisplayed()
 
     // Swipe left -> advances to Page 2
     composeTestRule.onNodeWithTag("viewer_page_viewport").performTouchInput { swipeLeft() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 2 of 3").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_side_page_indicator").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2 / 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2/3").assertIsDisplayed()
 
     // Next arrow button -> advances to Page 3
     composeTestRule.onNodeWithTag("viewer_next_page").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 3 of 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("3 / 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("3/3").assertIsDisplayed()
 
     // Swipe right -> returns to Page 2
     composeTestRule.onNodeWithTag("viewer_page_viewport").performTouchInput { swipeRight() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 2 of 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2 / 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2/3").assertIsDisplayed()
 
     // Double-tap zooms in and prevents swipe from accidentally flipping pages while panned
     composeTestRule.onNodeWithTag("viewer_page_viewport").performTouchInput { doubleClick() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 2 of 3 • 225%").assertIsDisplayed()
+    composeTestRule.onNodeWithText("225%").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2 / 3").assertIsDisplayed()
 
     composeTestRule.onNodeWithTag("viewer_page_viewport").performTouchInput { swipeLeft() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 2 of 3 • 225%").assertIsDisplayed()
+    composeTestRule.onNodeWithText("225%").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2 / 3").assertIsDisplayed()
 
     // Double-tap again restores 1x zoom
     composeTestRule.onNodeWithTag("viewer_page_viewport").performTouchInput { doubleClick() }
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Page 2 of 3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2/3").assertIsDisplayed()
+    composeTestRule.onNodeWithText("2 / 3").assertIsDisplayed()
 
     pdfFile.delete()
   }

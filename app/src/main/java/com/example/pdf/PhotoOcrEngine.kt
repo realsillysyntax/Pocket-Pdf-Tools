@@ -137,7 +137,20 @@ object PhotoOcrEngine {
     }
   }
 
+  private fun validateOcrInputUri(context: Context, uri: Uri) {
+    val appCtx = context.applicationContext
+    com.example.security.UriBoundaryValidator.requireSafeUriOrAllowedInternalSubDir(
+      context = appCtx,
+      uri = uri,
+      allowedInternalDirs = listOf(
+        java.io.File(appCtx.filesDir, "ocr_projects"),
+        java.io.File(appCtx.cacheDir, "scans"),
+      ),
+    )
+  }
+
   private fun readExifOrientationMatrix(context: Context, uri: Uri): Matrix? {
+    validateOcrInputUri(context, uri)
     val orientation =
       runCatching {
         context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -177,6 +190,7 @@ object PhotoOcrEngine {
     maxDimension: Int = 1800,
   ): Bitmap =
     withContext(Dispatchers.IO) {
+      validateOcrInputUri(context, uri)
       val adaptiveMax = minOf(maxDimension, DevicePerformanceTier.profile(context).maxOcrImageDimPx)
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }

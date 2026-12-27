@@ -10,6 +10,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.PocketPdfApplication
+import com.example.ads.CreditFeature
+import com.example.ads.CreditReservationResult
+import com.example.ads.DailyAllowanceManager
 import com.example.data.ManagedPdfEntity
 import com.example.notifications.NotificationDestinationType
 import com.example.notifications.SmartNotificationManager
@@ -41,7 +44,9 @@ import com.example.perf.DevicePerformanceTier
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +54,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface InlineTextEditSession {
   val sessionId: String
@@ -172,6 +178,8 @@ class EditPdfViewModel(
 
   private var gestureCheckpointSnapshot: EditorDocumentSnapshot? = null
   private var lastLoadedKey: String? = null
+  private var pendingInitialPageIndex: Int = 0
+  private var pendingHasExplicitInitialPage: Boolean = false
   private var pageRenderJob: Job? = null
   private var prefetchJob: Job? = null
   private var draftSaveJob: Job? = null
@@ -179,10 +187,17 @@ class EditPdfViewModel(
   private val spansCache = LruCache<String, List<PdfTextSpanElement>>(8)
   private val analysisCache = LruCache<String, PdfPageTextAnalysis>(8)
 
-  fun loadDocument(sourceUriString: String?, managedPdfId: Long?) {
+  fun loadDocument(
+    sourceUriString: String?,
+    managedPdfId: Long?,
+    initialPageIndex: Int = 0,
+    hasExplicitInitialPage: Boolean = false,
+  ) {
     val key = "${sourceUriString.orEmpty()}|${managedPdfId ?: -1L}"
     if (key == lastLoadedKey && _session.value != null) return
     lastLoadedKey = key
+    pendingInitialPageIndex = initialPageIndex.coerceAtLeast(0)
+    pendingHasExplicitInitialPage = hasExplicitInitialPage || initialPageIndex > 0
 
     viewModelScope.launch {
       _isLoading.value = true
@@ -279,15 +294,18 @@ class EditPdfViewModel(
     val restoredDraft = editorEngine.loadWorkspaceDraft(loaded)
     if (restoredDraft != null) {
       _pages.value = restoredDraft.pages
-      val restoredPageIdx = restoredDraft.selectedPageIdx.coerceIn(0, (restoredDraft.pages.size - 1).coerceAtLeast(0))
-      _currentPageIndex.value = restoredPageIdx
+      val maxIdx = (restoredDraft.pages.size - 1).coerceAtLeast(0)
+      val resolvedPageIdx =
+        if (pendingHasExplicitInitialPage) pendingInitialPageIndex.coerceIn(0, maxIdx)
+        else restoredDraft.selectedPageIdx.coerceIn(0, maxIdx)
+      _currentPageIndex.value = resolvedPageIdx
       _hasRestoredDraft.value =
         restoredDraft.pages.any {
           it.layers.isNotEmpty() || it.textEdits.isNotEmpty() || it.rotationDeltaDegrees != 0 || it.originalPageIndex == null
         }
       val unconfirmedSig =
         restoredDraft.pages
-          .getOrNull(restoredPageIdx)
+          .getOrNull(resolvedPageIdx)
           ?.layers
           ?.filterIsInstance<PdfEditLayer.SignatureLayer>()
           ?.lastOrNull { !it.isConfirmed }
@@ -300,7 +318,7 @@ class EditPdfViewModel(
         EditorPageSpec(originalPageIndex = idx)
       }
     _pages.value = initialPages
-    _currentPageIndex.value = 0
+    _currentPageIndex.value = pendingInitialPageIndex.coerceIn(0, (initialPages.size - 1).coerceAtLeast(0))
     refreshCurrentPageRender(reportScanTelemetry = reportScanTelemetry)
   }
 
@@ -456,25 +474,29 @@ class EditPdfViewModel(
     currentIndex: Int,
   ) {
     if (!DevicePerformanceTier.profile(getApplication()).prefetchAdjacentPages) return
-    val nextSpec = pages.getOrNull(currentIndex + 1) ?: return
-    val nextKey = pageCacheKey(nextSpec)
-    if (basePageCache.get(nextKey)?.takeIf { !it.isRecycled } != null) return
+    val candidateSpecs = listOfNotNull(pages.getOrNull(currentIndex + 1), pages.getOrNull(currentIndex - 1))
+    if (candidateSpecs.isEmpty()) return
     prefetchJob?.cancel()
     prefetchJob =
       viewModelScope.launch {
-        val prefetchedBmp = editorEngine.renderBasePageBitmap(sess.workingPdf, nextSpec, targetWidthPx = 1240)
-        if (prefetchedBmp != null) {
-          basePageCache.put(nextKey, prefetchedBmp)
-        }
-        if (spansCache.get(nextKey) == null || analysisCache.get(nextKey) == null) {
-          val inspection =
-            editorEngine.inspectPageText(
-              sess.workingPdf,
-              nextSpec.originalPageIndex,
-              nextSpec.rotationDeltaDegrees,
-            )
-          spansCache.put(nextKey, inspection.spans)
-          analysisCache.put(nextKey, inspection.analysis)
+        for (spec in candidateSpecs) {
+          val key = pageCacheKey(spec)
+          if (basePageCache.get(key)?.takeIf { !it.isRecycled } == null) {
+            val prefetchedBmp = editorEngine.renderBasePageBitmap(sess.workingPdf, spec, targetWidthPx = 1240)
+            if (prefetchedBmp != null) {
+              basePageCache.put(key, prefetchedBmp)
+            }
+          }
+          if (spansCache.get(key) == null || analysisCache.get(key) == null) {
+            val inspection =
+              editorEngine.inspectPageText(
+                sess.workingPdf,
+                spec.originalPageIndex,
+                spec.rotationDeltaDegrees,
+              )
+            spansCache.put(key, inspection.spans)
+            analysisCache.put(key, inspection.analysis)
+          }
         }
       }
   }
@@ -680,38 +702,46 @@ class EditPdfViewModel(
       )
   }
 
-  fun startInlineAddTextAt(normX: Float, normY: Float, boxed: Boolean) {
+  fun startInlineAddTextAt(
+    normX: Float,
+    normY: Float,
+    boxed: Boolean,
+    preferredFont: EditorFontFamily? = null,
+    preferredSizeSp: Float? = null,
+    preferredColorArgb: Int? = null,
+    preferredAlignment: EditorTextAlignment? = null,
+  ) {
     if (_inlineEditSession.value != null) {
       commitInlineEdit(switchToSelect = false)
     }
-    val clampedX = normX.coerceIn(0.18f, 0.82f)
+    val clampedX = normX.coerceIn(0.24f, 0.76f)
     val clampedY = normY.coerceIn(0.08f, 0.92f)
-    // Pick font metrics from nearest span on page if present for visual harmony, defaulting to clean dark SANS
     val nearestSpan =
       _extractedSpans.value.minByOrNull { s ->
         val dx = s.normCenterX - clampedX
         val dy = s.normCenterY - clampedY
         dx * dx + dy * dy
       }
-    val inheritedSize = nearestSpan?.fontSizePt?.coerceIn(10f, 36f) ?: 15f
-    val inheritedFamily = nearestSpan?.matchedFamily ?: EditorFontFamily.SANS
-    val inheritedColor = nearestSpan?.colorArgb ?: Color.parseColor("#111827")
-    val inheritedImportedId = nearestSpan?.importedFontId
+    val targetSize =
+      (preferredSizeSp ?: com.example.pdf.DEFAULT_ADD_TEXT_FONT_SIZE_SP).coerceIn(8f, 72f)
+    val targetFamily = preferredFont ?: nearestSpan?.matchedFamily ?: EditorFontFamily.SANS
+    val targetColor = preferredColorArgb ?: Color.parseColor("#111827")
+    val targetAlignment = preferredAlignment ?: EditorTextAlignment.LEFT
     val draft =
       PdfEditLayer.TextLayer(
         text = "",
         normCenterX = clampedX,
         normCenterY = clampedY,
-        widthFraction = 0.42f,
+        widthFraction = 0.50f,
         heightFractionHint = 0.06f,
-        fontFamily = inheritedFamily,
-        fontSizeSp = inheritedSize,
-        colorArgb = inheritedColor,
+        fontFamily = targetFamily,
+        fontSizeSp = targetSize,
+        colorArgb = targetColor,
         isBold = false,
         isItalic = false,
         isUnderline = false,
-        alignment = EditorTextAlignment.LEFT,
-        importedFontId = inheritedImportedId,
+        alignment = targetAlignment,
+        importedFontId = null,
         boxFillColorArgb = if (boxed) Color.WHITE else null,
         boxBorderColorArgb = if (boxed) Color.parseColor("#374151") else null,
       )
@@ -1236,15 +1266,49 @@ class EditPdfViewModel(
   }
 
   fun analyzePageForSignature() {
+    if (_isAnalyzingSignature.value) return
     val bmp = _currentPageBitmap.value ?: return
     viewModelScope.launch {
       _isAnalyzingSignature.value = true
+      val allowanceManager = DailyAllowanceManager(getApplication())
+      val operationId = "edit_aisig_${UUID.randomUUID()}"
+      var creditReserved = false
       try {
+        when (
+          val reservation =
+            allowanceManager.reserveForFeature(CreditFeature.AI_SMART_SIGNATURE, operationId)
+        ) {
+          is CreditReservationResult.InsufficientCredits -> {
+            _statusMessage.value =
+              "Not enough credits (${reservation.availableCredits} available, ${reservation.requiredCredits} required). Open Rewards Center to earn free credits."
+            return@launch
+          }
+          is CreditReservationResult.DuplicatePrevented -> return@launch
+          is CreditReservationResult.Reserved -> {
+            creditReserved = true
+          }
+        }
         _aiSignatureAnalysis.value = AiSignatureEngine.analyzeDocumentPageWithAi(bmp)
       } catch (e: CancellationException) {
+        if (creditReserved) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching {
+              allowanceManager.refundForFeature(CreditFeature.AI_SMART_SIGNATURE, operationId)
+            }
+          }
+        }
         throw e
       } catch (t: Throwable) {
-        _statusMessage.value = t.localizedMessage ?: "AI page analysis could not complete."
+        if (creditReserved) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching {
+              allowanceManager.refundForFeature(CreditFeature.AI_SMART_SIGNATURE, operationId)
+            }
+          }
+        }
+        val baseMsg = t.localizedMessage ?: "AI page analysis could not complete."
+        _statusMessage.value =
+          if (creditReserved) "$baseMsg Credits refunded to your wallet." else baseMsg
       } finally {
         _isAnalyzingSignature.value = false
       }

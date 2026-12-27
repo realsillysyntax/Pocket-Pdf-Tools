@@ -1,5 +1,7 @@
 package com.example
 
+import android.Manifest
+import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -30,6 +32,7 @@ import com.example.document.DocumentFormat
 import com.example.work.DocumentTaskWorker
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import java.io.File
+import com.example.notifications.NotificationActionReceiver
 import com.example.notifications.NotificationCategory
 import com.example.notifications.NotificationChannelSpec
 import com.example.notifications.NotificationDestinationType
@@ -40,6 +43,11 @@ import com.example.notifications.NotificationPreferencesStore
 import com.example.notifications.NotificationSettingGroup
 import com.example.notifications.NotificationSettingsState
 import com.example.notifications.SmartNotificationManager
+import com.example.pdf.PdfEngine
+import com.example.pdf.PdfRepository
+import com.example.permissions.PermissionsManager
+import com.example.storage.StorageAccessManager
+import com.example.ui.PocketPdfViewModel
 import com.example.ui.components.NotificationPermissionExplanationDialog
 import com.example.ui.components.NotificationSettingsDialog
 import com.example.ui.components.PdfToolAction
@@ -350,8 +358,9 @@ class NotificationSystemTest {
         notificationId = 88L,
         destinationType = NotificationDestinationType.PDF_VIEWER,
         pdfId = 17L,
+        context = context,
       )
-    val parsed = NotificationIntentContract.parseIntent(intent)
+    val parsed = NotificationIntentContract.parseIntent(intent, context)
     assertNotNull(parsed)
     assertEquals(88L, parsed!!.notificationId)
     assertEquals(NotificationDestinationType.PDF_VIEWER, parsed.destinationType)
@@ -437,6 +446,8 @@ class NotificationSystemTest {
               areOsNotificationsEnabled = true,
               hasShownPrompt = true,
               userDeclined = true,
+              systemPermissionRequested = true,
+              shouldShowRationale = false,
             ),
           onBack = {},
           onNotificationClick = { entity -> clickedId = entity.id },
@@ -459,7 +470,7 @@ class NotificationSystemTest {
     composeTestRule.onNodeWithTag("notif_card_1").assertIsDisplayed()
     composeTestRule.onNodeWithTag("notif_card_2").assertIsDisplayed()
 
-    // Android Settings shortcut when declined
+    // Permanently denied -> Android Settings shortcut is shown instead of Enable popup button
     composeTestRule.onNodeWithTag("notif_banner_os_settings_button").performClick()
     assertTrue(openedOsSettings)
 
@@ -487,52 +498,100 @@ class NotificationSystemTest {
   }
 
   @Test
-  fun `NotificationSettingsDialog toggles all four categories independently`() {
-    var settings by mutableStateOf(NotificationSettingsState())
+  fun `NotificationSettingsDialog shows Enable Notifications across first-ask, Not Now, and rationale states, and Settings when permanently denied`() {
+    var statusState by
+      mutableStateOf(
+        NotificationPermissionStatus(
+          requiresRuntimePermission = true,
+          isPostNotificationsGranted = true,
+          areOsNotificationsEnabled = true,
+          hasShownPrompt = true,
+          userDeclined = false,
+          systemPermissionRequested = true,
+          shouldShowRationale = false,
+        )
+      )
+    var settingsState by mutableStateOf(NotificationSettingsState())
+    var allowRequestCount = 0
+    var openSettingsCount = 0
 
     composeTestRule.setContent {
       PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = false) {
         NotificationSettingsDialog(
-          settings = settings,
-          permissionStatus =
-            NotificationPermissionStatus(
-              requiresRuntimePermission = true,
-              isPostNotificationsGranted = true,
-              areOsNotificationsEnabled = true,
-              hasShownPrompt = true,
-              userDeclined = false,
-            ),
+          settings = settingsState,
+          permissionStatus = statusState,
           onToggleSetting = { group, enabled ->
-            settings =
-              when (group) {
-                NotificationSettingGroup.TASK_COMPLETION ->
-                  settings.copy(taskCompletionEnabled = enabled)
-                NotificationSettingGroup.APP_UPDATES ->
-                  settings.copy(appUpdatesEnabled = enabled)
-                NotificationSettingGroup.REWARDS ->
-                  settings.copy(rewardsEnabled = enabled)
-                NotificationSettingGroup.REMINDERS ->
-                  settings.copy(remindersEnabled = enabled)
-              }
+            if (group == NotificationSettingGroup.APP_UPDATES) {
+              settingsState = settingsState.copy(appUpdatesEnabled = enabled)
+            }
           },
-          onRequestEnablePermission = {},
-          onOpenAndroidSettings = {},
+          onRequestEnablePermission = { allowRequestCount++ },
+          onOpenAndroidSettings = { openSettingsCount++ },
           onDismiss = {},
         )
       }
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("notif_toggle_tasks").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("notif_toggle_updates").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("notif_toggle_rewards").performScrollTo().performClick()
-    composeTestRule.onNodeWithTag("notif_toggle_reminders").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
+    // No fake local task/reward/reminder toggles
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_toggle_tasks").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_toggle_updates").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_toggle_rewards").fetchSemanticsNodes().size)
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_toggle_reminders").fetchSemanticsNodes().size)
 
-    assertFalse(settings.taskCompletionEnabled)
-    assertFalse(settings.appUpdatesEnabled)
-    assertFalse(settings.rewardsEnabled)
-    assertFalse(settings.remindersEnabled)
+    composeTestRule.onNodeWithText("Android Notifications Enabled").assertIsDisplayed()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_settings_allow_button").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("notif_open_android_settings_button").performScrollTo().performClick()
+    assertEquals(1, openSettingsCount)
+
+    // Real App Update Announcements topic preference toggle works independently
+    composeTestRule.onNodeWithTag("notif_pref_app_updates_row").performScrollTo().performClick()
+    assertFalse(settingsState.appUpdatesEnabled)
+
+    // When off and never requested (even if user previously tapped "Not Now") -> Enable Notifications is available
+    statusState =
+      NotificationPermissionStatus(
+        requiresRuntimePermission = true,
+        isPostNotificationsGranted = false,
+        areOsNotificationsEnabled = false,
+        hasShownPrompt = true,
+        userDeclined = true,
+        systemPermissionRequested = false,
+        shouldShowRationale = false,
+      )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Android Notifications Off").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("notif_settings_allow_button").performScrollTo().performClick()
+    assertEquals(1, allowRequestCount)
+
+    // When denied once and Android allows rationale -> Enable Notifications remains available
+    statusState =
+      statusState.copy(
+        systemPermissionRequested = true,
+        shouldShowRationale = true,
+      )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("notif_settings_allow_button").performScrollTo().performClick()
+    assertEquals(2, allowRequestCount)
+
+    // When permanently denied (system requested and shouldShowRationale == false) -> hide runtime trigger, show Android Settings
+    statusState = statusState.copy(shouldShowRationale = false)
+    composeTestRule.waitForIdle()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_settings_allow_button").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("notif_open_android_settings_button").performScrollTo().assertIsDisplayed()
+
+    // Android 12 and older (requiresRuntimePermission == false) with OS notifications off -> only Android Settings, never runtime button
+    statusState =
+      NotificationPermissionStatus(
+        requiresRuntimePermission = false,
+        isPostNotificationsGranted = true,
+        areOsNotificationsEnabled = false,
+        hasShownPrompt = false,
+        userDeclined = false,
+      )
+    composeTestRule.waitForIdle()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_settings_allow_button").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("notif_open_android_settings_button").performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -630,7 +689,8 @@ class NotificationSystemTest {
       assertNotNull(alertChannel)
       assertEquals(NotificationManager.IMPORTANCE_HIGH, alertChannel.importance)
 
-      val exportFile = File(context.cacheDir, "notif_export_test.pdf").apply {
+      val sharedDir = File(context.cacheDir, "shared").apply { mkdirs() }
+      val exportFile = File(sharedDir, "notif_export_test.pdf").apply {
         writeText("%PDF-1.4\n%%EOF\n")
       }
       try {
@@ -737,4 +797,287 @@ class NotificationSystemTest {
         txtFile.delete()
       }
     }
+
+  @Test
+  fun `NotificationActionReceiver marks notification read in DB and Mark Read action is wired when under limit`() =
+    runBlocking {
+      val singletonDb = PocketPdfDatabase.getInstance(context)
+      val dao = singletonDb.appNotificationDao()
+      val insertedId =
+        dao.insert(
+          AppNotificationEntity(
+            categoryId = NotificationCategory.ALERT.id,
+            title = "Test Alert",
+            message = "Verify receiver marks read.",
+            destinationType = NotificationDestinationType.NOTIFICATION_CENTER.id,
+            actionLabel = "Details",
+            dedupKey = "receiver_read_check_${System.currentTimeMillis()}",
+            isRead = false,
+          )
+        )
+
+      val mgr =
+        SmartNotificationManager(
+          context = context,
+          notificationDao = dao,
+          preferencesStore = prefsStore,
+          ioDispatcher = Dispatchers.Unconfined,
+          clock = { 6_000_000L },
+          sdkIntProvider = { 34 },
+          systemDeliveryChecker = { true },
+        )
+      mgr.dispatch(
+        category = NotificationCategory.REWARD,
+        title = "Daily Bonus Ready",
+        message = "Claim your reading reward.",
+        destinationType = NotificationDestinationType.REWARD_CENTER,
+        actionLabel = "Open",
+        dedupKey = "mark_read_action_check",
+      )
+
+      val sysManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      val rewardNotif =
+        Shadows.shadowOf(sysManager).allNotifications.lastOrNull {
+          it.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == "Daily Bonus Ready"
+        }
+      assertNotNull(rewardNotif)
+      val titles = rewardNotif!!.actions.map { it.title.toString() }
+      assertTrue("Expected Mark Read action in $titles", titles.contains("Mark Read"))
+
+      val receiver = NotificationActionReceiver()
+      val actionIntent =
+        Intent(context, NotificationActionReceiver::class.java).apply {
+          action = NotificationIntentContract.ACTION_MARK_NOTIFICATION_READ
+          putExtra(NotificationIntentContract.EXTRA_NOTIFICATION_DB_ID, insertedId)
+        }
+      receiver.onReceive(context, actionIntent)
+
+      var updated = dao.getById(insertedId)
+      var attempts = 0
+      while (updated?.isRead != true && attempts < 20) {
+        Thread.sleep(50)
+        updated = dao.getById(insertedId)
+        attempts++
+      }
+      assertNotNull(updated)
+      assertTrue(updated!!.isRead)
+    }
+
+  @Test
+  fun `syncWithSystemPermissionState clears stale decline when user enables OS notifications in system settings`() {
+    prefsStore.recordUserDeclinedPermissionPrompt()
+    assertTrue(prefsStore.state.value.userDeclinedPermission)
+    assertFalse(
+      prefsStore.shouldOfferPostTaskPermissionPrompt(
+        requiresRuntimePermission = true,
+        isSystemGranted = false,
+      )
+    )
+
+    // User later turns notifications back on in Android App Notification Settings
+    prefsStore.syncWithSystemPermissionState(isSystemGranted = true)
+    assertFalse(prefsStore.state.value.userDeclinedPermission)
+  }
+
+  @Test
+  fun `Android 13 plus ViewModel permission lifecycle handles granted, denied with rationale, permanent denial, and OS settings return`() {
+    val app = context.applicationContext as Application
+    val shadowApp = Shadows.shadowOf(app)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    Shadows.shadowOf(nm).setNotificationsEnabled(false)
+    shadowApp.denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+    val mgr =
+      SmartNotificationManager(
+        context = context,
+        notificationDao = db.appNotificationDao(),
+        preferencesStore = prefsStore,
+        ioDispatcher = Dispatchers.Unconfined,
+        sdkIntProvider = { Build.VERSION_CODES.TIRAMISU },
+      )
+    val storageMgr = StorageAccessManager(context)
+    val permissionsMgr = PermissionsManager(context, storageMgr, mgr, sdkIntProvider = { 33 })
+    val pdfEngine = PdfEngine(context)
+    val vm =
+      PocketPdfViewModel(
+        appContext = context,
+        pdfRepository = PdfRepository(db.managedPdfDao(), pdfEngine),
+        pdfEngine = pdfEngine,
+        rewardRepository = com.example.data.RewardRepository(db.rewardDao()),
+        consentManager = com.example.ads.ConsentManager(context),
+        rewardedAdManager = com.example.ads.RewardedAdManager.getInstance(context) { true },
+        notificationManager = mgr,
+        storageAccessManager = storageMgr,
+        permissionsManager = permissionsMgr,
+      )
+
+    // 1. Fresh Android 13 install -> can request runtime permission
+    val initial = vm.refreshNotificationPermissionStatus(shouldShowRationale = false)
+    assertTrue(initial.requiresRuntimePermission)
+    assertFalse(initial.canPostSystemNotifications)
+    assertTrue(initial.canRequestRuntimePermission)
+    assertFalse(initial.isPermanentlyDenied)
+
+    // 2. Dismissing "Not Now" suppresses auto-nagging but still allows manual Enable Notifications in Settings
+    vm.dismissNotificationPermissionPrompt(userDeclined = true)
+    val afterNotNow = vm.getNotificationPermissionStatus()
+    assertTrue(afterNotNow.userDeclined)
+    assertTrue(afterNotNow.canRequestRuntimePermission)
+    assertFalse(afterNotNow.isPermanentlyDenied)
+
+    // 3. First OS denial (shouldShowRationale == true) -> disabled accurately, still requestable
+    vm.onSystemNotificationPermissionResult(granted = false, shouldShowRationale = true)
+    val afterFirstDeny = vm.getNotificationPermissionStatus()
+    assertFalse(afterFirstDeny.canPostSystemNotifications)
+    assertTrue(afterFirstDeny.systemPermissionRequested)
+    assertTrue(afterFirstDeny.shouldShowRationale)
+    assertFalse(afterFirstDeny.isPermanentlyDenied)
+    assertTrue(afterFirstDeny.canRequestRuntimePermission)
+
+    // 4. Second OS denial (shouldShowRationale == false) -> permanently denied, never claims granted
+    vm.onSystemNotificationPermissionResult(granted = false, shouldShowRationale = false)
+    val afterPermanentDeny = vm.getNotificationPermissionStatus()
+    assertFalse(afterPermanentDeny.canPostSystemNotifications)
+    assertTrue(afterPermanentDeny.isPermanentlyDenied)
+    assertFalse(afterPermanentDeny.canRequestRuntimePermission)
+    // Manual prompt request should not reopen explanation dialog once permanently denied
+    vm.requestNotificationPermissionPromptManually()
+    assertFalse(vm.showNotificationPermissionPrompt.value)
+
+    // 5. User grants permission in Android Notification Settings and returns -> onHostResumed syncs immediately
+    shadowApp.grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    Shadows.shadowOf(nm).setNotificationsEnabled(true)
+    vm.onHostResumed(shouldShowRationale = false)
+    val afterSettingsReturn = vm.notificationPermissionStatus.value
+    assertTrue(afterSettingsReturn.canPostSystemNotifications)
+    assertFalse(afterSettingsReturn.userDeclined)
+    assertFalse(afterSettingsReturn.isPermanentlyDenied)
+
+    // 6. Grant via Activity Result callback also updates state immediately
+    vm.onSystemNotificationPermissionResult(granted = true, shouldShowRationale = false)
+    assertTrue(vm.notificationPermissionStatus.value.canPostSystemNotifications)
+  }
+
+  @Test
+  fun `Android 12 and older never requires runtime POST_NOTIFICATIONS and creates channels`() {
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    Shadows.shadowOf(nm).setNotificationsEnabled(true)
+
+    val mgr =
+      SmartNotificationManager(
+        context = context,
+        notificationDao = db.appNotificationDao(),
+        preferencesStore = prefsStore,
+        ioDispatcher = Dispatchers.Unconfined,
+        sdkIntProvider = { Build.VERSION_CODES.S_V2 }, // API 32 (Android 12L)
+      )
+
+    NotificationChannelSpec.entries.forEach { spec ->
+      assertNotNull("Expected channel ${spec.channelId} on API 32", nm.getNotificationChannel(spec.channelId))
+    }
+
+    val status = mgr.permissionStatus()
+    assertFalse(status.requiresRuntimePermission)
+    assertTrue(status.isPostNotificationsGranted)
+    assertTrue(status.canPostSystemNotifications)
+    assertFalse(status.canRequestRuntimePermission)
+    assertFalse(mgr.shouldOfferPermissionPromptAfterTask())
+
+    assertFalse(NotificationPermissionHelper.requiresRuntimePermission(sdkInt = 32))
+    assertTrue(NotificationPermissionHelper.isPostNotificationsGranted(context, sdkInt = 32))
+  }
+
+  @Test
+  fun `SettingsAndLanguageDialog compact notifications section shows Enable Notifications and updates preference switch`() {
+    var statusState by
+      mutableStateOf(
+        NotificationPermissionStatus(
+          requiresRuntimePermission = true,
+          isPostNotificationsGranted = false,
+          areOsNotificationsEnabled = false,
+          hasShownPrompt = true,
+          userDeclined = true,
+          systemPermissionRequested = false,
+          shouldShowRationale = false,
+        )
+      )
+    var settingsState by mutableStateOf(NotificationSettingsState())
+    var enableClicks = 0
+    var settingsClicks = 0
+
+    composeTestRule.setContent {
+      PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = false) {
+        SettingsAndLanguageDialog(
+          isOnline = true,
+          onSelectLanguage = {},
+          onOpenPrivacy = {},
+          onOpenRewardCenter = {},
+          onDismiss = {},
+          notificationSettings = settingsState,
+          notificationPermissionStatus = statusState,
+          onToggleNotificationSetting = { group, enabled ->
+            if (group == NotificationSettingGroup.APP_UPDATES) {
+              settingsState = settingsState.copy(appUpdatesEnabled = enabled)
+            }
+          },
+          onRequestEnableNotifications = { enableClicks++ },
+          onOpenAndroidNotificationSettings = { settingsClicks++ },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithText("Android Notifications Off").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("notif_settings_allow_button").performScrollTo().performClick()
+    assertEquals(1, enableClicks)
+
+    composeTestRule.onNodeWithTag("notif_pref_app_updates_row").performScrollTo().performClick()
+    assertFalse(settingsState.appUpdatesEnabled)
+
+    statusState = statusState.copy(systemPermissionRequested = true, shouldShowRationale = false)
+    composeTestRule.waitForIdle()
+    assertEquals(0, composeTestRule.onAllNodesWithTag("notif_settings_allow_button").fetchSemanticsNodes().size)
+    composeTestRule.onNodeWithTag("notif_open_android_settings_button").performScrollTo().performClick()
+    assertEquals(1, settingsClicks)
+  }
+
+  @Test
+  @Config(sdk = [33])
+  fun `MainActivity on Android 13 offers explanation after onboarding and launches POST_NOTIFICATIONS via Activity Result API`() {
+    val app = context.applicationContext as Application
+    Shadows.shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    Shadows.shadowOf(nm).setNotificationsEnabled(false)
+
+    val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+    val activity = controller.get()
+
+    composeTestRule.waitUntil(timeoutMillis = 8_000L) {
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      composeTestRule.onAllNodesWithTag("onboarding_get_started").fetchSemanticsNodes().isNotEmpty() ||
+        composeTestRule.onAllNodesWithTag("notif_permission_dialog").fetchSemanticsNodes().isNotEmpty()
+    }
+
+    // Dismiss onboarding -> explanation dialog appears once on Android 13
+    if (composeTestRule.onAllNodesWithTag("onboarding_get_started").fetchSemanticsNodes().isNotEmpty()) {
+      composeTestRule.onNodeWithTag("onboarding_get_started").performClick()
+      composeTestRule.waitForIdle()
+    }
+
+    composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+      Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      composeTestRule.onAllNodesWithTag("notif_permission_dialog").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeTestRule.onNodeWithTag("notif_permission_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("notif_permission_enable_button").performClick()
+    composeTestRule.waitForIdle()
+
+    val permReq = Shadows.shadowOf(activity).lastRequestedPermission
+    assertNotNull("Expected Android 13 ActivityResult RequestPermission launch", permReq)
+    assertTrue(
+      permReq.requestedPermissions.contains(Manifest.permission.POST_NOTIFICATIONS)
+    )
+
+    controller.pause().stop().destroy()
+  }
 }

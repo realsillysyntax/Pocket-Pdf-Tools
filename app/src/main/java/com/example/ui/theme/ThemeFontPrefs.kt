@@ -26,7 +26,7 @@ object ThemeFontPrefs {
   private val _unlockedThemes = MutableStateFlow(setOf(SketchColorTheme.SUMI_INK.id))
   val unlockedThemes: StateFlow<Set<String>> = _unlockedThemes.asStateFlow()
 
-  private val _unlockedFonts = MutableStateFlow(setOf(AppFontStyle.SKETCH_HAND.id))
+  private val _unlockedFonts = MutableStateFlow(AppFontStyle.entries.map { it.id }.toSet())
   val unlockedFonts: StateFlow<Set<String>> = _unlockedFonts.asStateFlow()
 
   private val _activeTheme = MutableStateFlow(SketchColorTheme.SUMI_INK)
@@ -55,10 +55,7 @@ object ThemeFontPrefs {
       }.toMutableSet().apply {
         add(SketchColorTheme.SUMI_INK.id)
       }
-    val fonts =
-      prefs.getStringSet(KEY_UNLOCKED_FONTS, emptySet()).orEmpty().toMutableSet().apply {
-        add(AppFontStyle.SKETCH_HAND.id)
-      }
+    val fonts = AppFontStyle.entries.map { it.id }.toSet()
     val activeT = SketchColorTheme.fromId(prefs.getString(KEY_ACTIVE_THEME, null))
     val activeF = AppFontStyle.fromId(prefs.getString(KEY_ACTIVE_FONT, null))
 
@@ -80,21 +77,15 @@ object ThemeFontPrefs {
         bgMode
       }
 
-    val allowLaunchFree = com.example.ads.DailyAllowanceManager.IS_UNLIMITED_LAUNCH_MODE
     _unlockedThemes.value = themes
     _unlockedFonts.value = fonts
     _activeTheme.value =
-      if (allowLaunchFree || activeT.isFreeDefault || activeT.id in themes) {
+      if (activeT.isFreeDefault || activeT.id in themes) {
         activeT
       } else {
         SketchColorTheme.SUMI_INK
       }
-    _activeFont.value =
-      if (allowLaunchFree || activeF.isFreeDefault || activeF.id in fonts) {
-        activeF
-      } else {
-        AppFontStyle.SKETCH_HAND
-      }
+    _activeFont.value = activeF
     _savedCustomThemes.value = customList
     _activeCustomThemeId.value = activeCustomId
     _activeCustomTheme.value = customList.firstOrNull { it.id == activeCustomId }
@@ -137,24 +128,13 @@ object ThemeFontPrefs {
   }
 
   fun setActiveTheme(context: Context, theme: SketchColorTheme): Boolean {
-    val allowLaunchFree = com.example.ads.DailyAllowanceManager.IS_UNLIMITED_LAUNCH_MODE
     val currentUnlocked = _unlockedThemes.value
-    if (!allowLaunchFree && !theme.isFreeDefault && theme.id !in currentUnlocked) return false
+    if (!theme.isFreeDefault && theme.id !in currentUnlocked) return false
     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val editor =
-      prefs.edit()
-        .putString(KEY_ACTIVE_THEME, theme.id)
-        .remove(KEY_ACTIVE_CUSTOM_THEME_ID)
-    if (allowLaunchFree && theme.id !in currentUnlocked) {
-      val updatedUnlocked =
-        currentUnlocked.toMutableSet().apply {
-          add(SketchColorTheme.SUMI_INK.id)
-          add(theme.id)
-        }
-      editor.putStringSet(KEY_UNLOCKED_THEMES, updatedUnlocked)
-      _unlockedThemes.value = updatedUnlocked
-    }
-    editor.apply()
+    prefs.edit()
+      .putString(KEY_ACTIVE_THEME, theme.id)
+      .remove(KEY_ACTIVE_CUSTOM_THEME_ID)
+      .apply()
     _activeTheme.value = theme
     _activeCustomThemeId.value = null
     _activeCustomTheme.value = null
@@ -162,21 +142,8 @@ object ThemeFontPrefs {
   }
 
   fun setActiveFont(context: Context, font: AppFontStyle): Boolean {
-    val allowLaunchFree = com.example.ads.DailyAllowanceManager.IS_UNLIMITED_LAUNCH_MODE
-    val currentUnlocked = _unlockedFonts.value
-    if (!allowLaunchFree && !font.isFreeDefault && font.id !in currentUnlocked) return false
     val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val editor = prefs.edit().putString(KEY_ACTIVE_FONT, font.id)
-    if (allowLaunchFree && font.id !in currentUnlocked) {
-      val updatedUnlocked =
-        currentUnlocked.toMutableSet().apply {
-          add(AppFontStyle.SKETCH_HAND.id)
-          add(font.id)
-        }
-      editor.putStringSet(KEY_UNLOCKED_FONTS, updatedUnlocked)
-      _unlockedFonts.value = updatedUnlocked
-    }
-    editor.apply()
+    prefs.edit().putString(KEY_ACTIVE_FONT, font.id).apply()
     _activeFont.value = font
     return true
   }
@@ -258,6 +225,7 @@ object ThemeFontPrefs {
   fun setCustomBackgroundImageFromUri(context: Context, uri: Uri): Result<String> =
     runCatching {
       val appCtx = context.applicationContext
+      com.example.security.UriBoundaryValidator.requireExternalImportUri(appCtx, uri)
       val dir = File(appCtx.filesDir, BG_IMAGE_DIR).apply { mkdirs() }
       val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       appCtx.contentResolver.openInputStream(uri)?.use { stream ->
@@ -347,12 +315,6 @@ object ThemeFontPrefs {
       val themeId = targetId.removePrefix("THEME_")
       val theme = SketchColorTheme.entries.firstOrNull { it.id == themeId } ?: return false
       unlockTheme(context, theme, setAsActive = true)
-      return true
-    }
-    if (targetId.startsWith("FONT_")) {
-      val fontId = targetId.removePrefix("FONT_")
-      val font = AppFontStyle.entries.firstOrNull { it.id == fontId } ?: return false
-      unlockFont(context, font, setAsActive = true)
       return true
     }
     return false

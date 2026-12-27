@@ -80,6 +80,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ManagedPdfEntity
+import com.example.pdf.DEFAULT_ADD_TEXT_FONT_SIZE_SP
 import com.example.pdf.EditorFontFamily
 import com.example.pdf.EditorTextAlignment
 import com.example.pdf.EditorToolMode
@@ -112,9 +113,16 @@ fun EditPdfWorkspaceScreen(
   onSavedToLibrary: (ManagedPdfEntity) -> Unit,
   onBack: () -> Unit,
   showOnboardingOverride: Boolean? = null,
+  initialPageIndex: Int = 0,
+  hasExplicitInitialPage: Boolean = false,
 ) {
-  LaunchedEffect(sourceUriString, managedPdfId) {
-    viewModel.loadDocument(sourceUriString, managedPdfId)
+  LaunchedEffect(sourceUriString, managedPdfId, initialPageIndex, hasExplicitInitialPage) {
+    viewModel.loadDocument(
+      sourceUriString = sourceUriString,
+      managedPdfId = managedPdfId,
+      initialPageIndex = initialPageIndex,
+      hasExplicitInitialPage = hasExplicitInitialPage,
+    )
   }
 
   val session by viewModel.session.collectAsStateWithLifecycle()
@@ -204,7 +212,7 @@ fun EditPdfWorkspaceScreen(
 
   // Contextual sub-options
   var defaultTextFont by remember { mutableStateOf(EditorFontFamily.SANS) }
-  var defaultTextSizeSp by remember { mutableFloatStateOf(15f) }
+  var defaultTextSizeSp by remember { mutableFloatStateOf(DEFAULT_ADD_TEXT_FONT_SIZE_SP) }
   var defaultTextColorArgb by remember { mutableIntStateOf(Color.Black.toArgb()) }
   var defaultTextAlignment by remember { mutableStateOf(EditorTextAlignment.LEFT) }
   var drawColor by remember { mutableStateOf(Color(0xFFD61F26)) }
@@ -710,6 +718,10 @@ fun EditPdfWorkspaceScreen(
                       normX = nx,
                       normY = ny,
                       boxed = selectedTool == EditorToolMode.TEXT_BOX,
+                      preferredFont = defaultTextFont,
+                      preferredSizeSp = defaultTextSizeSp,
+                      preferredColorArgb = defaultTextColorArgb,
+                      preferredAlignment = defaultTextAlignment,
                     )
                   },
                   onInlineDraftOpChange = viewModel::updateInlineDraftOp,

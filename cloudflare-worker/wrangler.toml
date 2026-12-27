@@ -1,0 +1,27 @@
+name = "pocket-pdf-support-worker"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+workers_dev = true
+
+# Cloudflare D1 Database (Free Plan: 5 GB storage, 5M row reads/day, 100k row writes/day)
+# Apply schema migration remotely with:
+#   npx wrangler d1 migrations apply pocket-pdf-support --remote
+[[d1_databases]]
+binding = "DB"
+database_name = "pocket-pdf-support"
+database_id = "2c60b276-99b0-4eea-85b5-4334f0162506"
+migrations_dir = "migrations"
+
+# Non-secret configuration only.
+# NEVER put SUPPORTKORI_WEBHOOK_SECRET or SUPPORTKORI_API_KEY in this file.
+# Set secrets via:
+#   npx wrangler secret put SUPPORTKORI_WEBHOOK_SECRET
+[vars]
+SUPPORTKORI_EXPECTED_EVENT = "support.created"
+SUPPORTKORI_CREATOR_SLUG = "lynxia"
+SUPPORTKORI_REQUIRE_LIVEMODE = "true"
+SUPPORTKORI_ALLOWED_MAX_AGE_SECONDS = "300"
+SUPPORTKORI_VERIFY_API_URL = ""
+ADMOB_EXPECTED_AD_UNIT_ID = "ca-app-pub-1921514214121911/2538461907"
+ADMOB_VERIFIER_KEYS_URL = "https://www.gstatic.com/admob/reward/verifier-keys.json"
+ADMOB_SSV_ALLOWED_MAX_AGE_SECONDS = "900"

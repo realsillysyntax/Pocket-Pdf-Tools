@@ -98,7 +98,8 @@ class TextEditingWorkflowsTest {
   }
 
   private fun createTestPhotoFile(name: String): File {
-    val file = File(context.cacheDir, name)
+    val externalDir = java.nio.file.Files.createTempDirectory("ocr_ext_photo_").toFile()
+    val file = File(externalDir, name)
     file.parentFile?.mkdirs()
     val bmp = Bitmap.createBitmap(160, 100, Bitmap.Config.ARGB_8888)
     bmp.eraseColor(Color.WHITE)

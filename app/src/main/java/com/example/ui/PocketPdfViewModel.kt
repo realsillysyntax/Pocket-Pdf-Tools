@@ -16,6 +16,10 @@ import com.example.ads.AdDisplayState
 import com.example.ads.AdLoadState
 import com.example.ads.ConsentManager
 import com.example.ads.ConsentUiState
+import com.example.ads.CreditCostConfig
+import com.example.ads.CreditFeature
+import com.example.ads.CreditReservationResult
+import com.example.ads.DailyAllowanceManager
 import com.example.ads.RewardBalances
 import com.example.ads.RewardType
 import com.example.ads.RewardUnlockTarget
@@ -26,12 +30,23 @@ import com.example.data.RewardRepository
 import com.example.data.RewardTransactionEntity
 import com.example.document.DocumentFormat
 import com.example.document.DocumentTypeDetector
+import com.example.engagement.ActiveEngagementDialog
+import com.example.engagement.AndroidPlayInAppReviewGateway
+import com.example.engagement.DefaultPdfHandlerChecker
+import com.example.engagement.DefaultPdfHandlerHelper
+import com.example.engagement.EngagementFrequencyStore
+import com.example.engagement.EngagementPreferencesState
+import com.example.engagement.InAppReviewGateway
+import com.example.engagement.PlayStoreListingHelper
+import com.example.engagement.ReviewLaunchOutcome
+import com.example.notifications.FcmTopicManager
 import com.example.notifications.NotificationDestinationType
 import com.example.notifications.NotificationPermissionHelper
 import com.example.notifications.NotificationPermissionStatus
 import com.example.notifications.NotificationSettingGroup
 import com.example.notifications.NotificationSettingsState
 import com.example.notifications.SmartNotificationManager
+import com.example.notifications.TopicSubscriptionState
 import com.example.pdf.CompressionQuality
 import com.example.pdf.DoodleStrokeData
 import com.example.pdf.EditablePdfImage
@@ -43,12 +58,17 @@ import com.example.pdf.PdfPrintHelper
 import com.example.pdf.PdfRepository
 import com.example.pdf.PdfSearchMatch
 import com.example.pdf.PdfShapeType
+import com.example.pdf.PdfViewerReadingMode
 import com.example.pdf.TextMarkupType
 import com.example.permissions.PermissionsManager
+import com.example.security.UriBoundaryValidator
 import com.example.storage.SaveUriResult
 import com.example.storage.StorageAccessManager
 import com.example.storage.StorageAccessStatus
 import com.example.storage.StorageGrantOutcome
+import com.example.support.AndroidCustomTabSupportKoriLauncher
+import com.example.support.SupportKoriLaunchResult
+import com.example.support.SupportKoriLauncher
 import com.example.work.BackgroundDocumentWorkScheduler
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.AppLanguage
@@ -60,7 +80,9 @@ import com.example.ui.theme.ThemeBackgroundConfig
 import com.example.ui.theme.ThemeBackgroundMode
 import com.example.ui.theme.ThemeFontPrefs
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -112,6 +134,11 @@ class PocketPdfViewModel(
   private val notificationManager: SmartNotificationManager? = null,
   private val storageAccessManager: StorageAccessManager? = null,
   private val permissionsManager: PermissionsManager? = null,
+  private val supportKoriLauncher: SupportKoriLauncher = AndroidCustomTabSupportKoriLauncher(),
+  private val fcmTopicManager: FcmTopicManager? = null,
+  private val engagementStore: EngagementFrequencyStore = EngagementFrequencyStore(appContext),
+  private val defaultPdfHandlerChecker: DefaultPdfHandlerChecker = DefaultPdfHandlerHelper,
+  private val inAppReviewGateway: InAppReviewGateway = AndroidPlayInAppReviewGateway(),
 ) : ViewModel() {
 
   private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -141,6 +168,11 @@ class PocketPdfViewModel(
   val adLoadState: StateFlow<AdLoadState> = rewardedAdManager.loadState
   val adDisplayState: StateFlow<AdDisplayState> = rewardedAdManager.displayState
 
+  private val _showSupportWelcomeBackDialog = MutableStateFlow(false)
+  val showSupportWelcomeBackDialog: StateFlow<Boolean> =
+    _showSupportWelcomeBackDialog.asStateFlow()
+  private var pendingSupportKoriVisit = false
+
   private val _currentLanguage =
     MutableStateFlow(AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.ENGLISH.code)))
   val currentLanguage: StateFlow<AppLanguage> = _currentLanguage.asStateFlow()
@@ -150,6 +182,12 @@ class PocketPdfViewModel(
       if (prefs.contains(KEY_DARK_MODE)) prefs.getBoolean(KEY_DARK_MODE, false) else null
     )
   val isDarkModeOverride: StateFlow<Boolean?> = _isDarkModeOverride.asStateFlow()
+
+  private val _pdfReadingMode = MutableStateFlow(readPersistedReadingMode())
+  val pdfReadingMode: StateFlow<PdfViewerReadingMode> = _pdfReadingMode.asStateFlow()
+
+  private val _hasChosenReadingMode = MutableStateFlow(readHasChosenReadingMode())
+  val hasChosenReadingMode: StateFlow<Boolean> = _hasChosenReadingMode.asStateFlow()
 
   private val _showOnboarding =
     MutableStateFlow(!prefs.getBoolean(KEY_ONBOARDING_DONE, false))
@@ -165,6 +203,10 @@ class PocketPdfViewModel(
   fun dismissOnboarding() {
     prefs.edit().putBoolean(KEY_ONBOARDING_DONE, true).apply()
     _showOnboarding.value = false
+    maybeOfferNotificationPermissionExplanation()
+    if (!_showNotificationPermissionPrompt.value) {
+      maybeOfferDefaultReaderAfterNotificationFlow()
+    }
   }
 
   val activeTheme: StateFlow<SketchColorTheme> = ThemeFontPrefs.activeTheme
@@ -233,6 +275,13 @@ class PocketPdfViewModel(
     notificationManager?.preferencesStore?.state
       ?: MutableStateFlow(NotificationSettingsState()).asStateFlow()
 
+  private var latestShouldShowRationale: Boolean = false
+
+  private val _notificationPermissionStatus =
+    MutableStateFlow(computeNotificationPermissionStatus())
+  val notificationPermissionStatus: StateFlow<NotificationPermissionStatus> =
+    _notificationPermissionStatus.asStateFlow()
+
   private val _showNotificationPermissionPrompt = MutableStateFlow(false)
   val showNotificationPermissionPrompt: StateFlow<Boolean> =
     _showNotificationPermissionPrompt.asStateFlow()
@@ -245,6 +294,23 @@ class PocketPdfViewModel(
   val showStoragePermissionPrompt: StateFlow<Boolean> =
     _showStoragePermissionPrompt.asStateFlow()
 
+  val engagementState: StateFlow<EngagementPreferencesState> = engagementStore.state
+
+  private val _isPocketPdfDefaultReader =
+    MutableStateFlow(checkIsPocketPdfDefaultPdfHandler())
+  val isPocketPdfDefaultReader: StateFlow<Boolean> = _isPocketPdfDefaultReader.asStateFlow()
+
+  private val _activeEngagementDialog = MutableStateFlow(ActiveEngagementDialog.NONE)
+  val activeEngagementDialog: StateFlow<ActiveEngagementDialog> =
+    _activeEngagementDialog.asStateFlow()
+
+  private var hasRecordedLaunchForSession = false
+  private var hasShownEngagementDialogThisSession = false
+  private var permissionDialogActiveOrJustHandled = false
+  private var pendingDefaultSelectionFlowReturn = false
+  private var pendingEngagementEvaluationAfterModal = false
+  private var hasExternalDocumentOpenInSession = false
+
   var pendingCameraUri: Uri? = null
   var pendingIdCardSide: Int = 0 // 1 = front, 2 = back
   var pendingExportSourceFile: File? = null
@@ -254,20 +320,29 @@ class PocketPdfViewModel(
   private val networkCallback =
     object : ConnectivityManager.NetworkCallback() {
       override fun onAvailable(network: Network) {
-        if (networkOnlineOverrideForTest == null) {
-          _isOnline.value = true
-          if (consentState.value.canRequestAds) {
-            rewardedAdManager.initializeAndLoadIfAllowed(
-              canRequestAds = true,
-              useNonPersonalizedOnly = consentState.value.useNonPersonalizedOnly,
-            )
+        viewModelScope.launch {
+          if (networkOnlineOverrideForTest == null) {
+            val wasOffline = !_isOnline.value
+            _isOnline.value = true
+            if (wasOffline && consentState.value.canRequestAds) {
+              rewardedAdManager.onNetworkRestored()
+            }
+            if (
+              fcmTopicManager != null &&
+                notificationSettings.value.appUpdatesEnabled &&
+                fcmTopicManager.subscriptionState.value != TopicSubscriptionState.SUBSCRIBED
+            ) {
+              syncAnnouncementTopicSubscription()
+            }
           }
         }
       }
 
       override fun onLost(network: Network) {
-        if (networkOnlineOverrideForTest == null) {
-          _isOnline.value = checkNetworkOnline()
+        viewModelScope.launch {
+          if (networkOnlineOverrideForTest == null) {
+            _isOnline.value = checkNetworkOnline()
+          }
         }
       }
     }
@@ -280,6 +355,12 @@ class PocketPdfViewModel(
         withTimeoutOrNull(2_000L) {
           withContext(Dispatchers.IO) {
             runCatching { pdfRepository.ensureStarterSampleIfEmpty() }
+            runCatching {
+              val legacyCredits = DailyAllowanceManager(appContext).readAndClearLegacySavedCredits()
+              rewardRepository.ensureUnifiedWalletInitialized(
+                legacySharedPrefsCredits = legacyCredits
+              )
+            }
           }
         }
       } finally {
@@ -333,6 +414,37 @@ class PocketPdfViewModel(
     prefs.edit().putBoolean(KEY_DARK_MODE, next).apply()
   }
 
+  private fun readPersistedReadingMode(): PdfViewerReadingMode {
+    val raw = runCatching { prefs.getString(KEY_PDF_READING_MODE, null) }.getOrNull()
+    return PdfViewerReadingMode.entries.firstOrNull { it.name == raw }
+      ?: PdfViewerReadingMode.PAGINATED_HORIZONTAL
+  }
+
+  private fun readHasChosenReadingMode(): Boolean =
+    runCatching {
+      val raw = prefs.getString(KEY_PDF_READING_MODE, null)
+      raw != null && PdfViewerReadingMode.entries.any { it.name == raw }
+    }.getOrDefault(false)
+
+  fun setPdfReadingMode(mode: PdfViewerReadingMode) {
+    if (_pdfReadingMode.value != mode) {
+      _pdfReadingMode.value = mode
+    }
+    if (!_hasChosenReadingMode.value) {
+      _hasChosenReadingMode.value = true
+    }
+    prefs.edit().putString(KEY_PDF_READING_MODE, mode.name).apply()
+  }
+
+  fun refreshPreferencesAfterBackupRestore() {
+    _currentLanguage.value = AppLanguage.fromCode(prefs.getString(KEY_LANGUAGE, AppLanguage.ENGLISH.code))
+    _isDarkModeOverride.value =
+      if (prefs.contains(KEY_DARK_MODE)) prefs.getBoolean(KEY_DARK_MODE, false) else null
+    _pdfReadingMode.value = readPersistedReadingMode()
+    _hasChosenReadingMode.value = readHasChosenReadingMode()
+    ThemeFontPrefs.syncFromContext(appContext)
+  }
+
   fun submitFeatureRequest(suggestion: String) {
     val clean = suggestion.trim()
     if (clean.isBlank()) return
@@ -354,30 +466,227 @@ class PocketPdfViewModel(
   // Smart Notification Center & Permission Flow
   // ---------------------------------------------------------------------------
 
-  fun getNotificationPermissionStatus(): NotificationPermissionStatus =
-    notificationManager?.permissionStatus()
-      ?: NotificationPermissionStatus(
-        requiresRuntimePermission = NotificationPermissionHelper.requiresRuntimePermission(),
-        isPostNotificationsGranted = NotificationPermissionHelper.isPostNotificationsGranted(appContext),
-        areOsNotificationsEnabled = NotificationPermissionHelper.areOsNotificationsEnabled(appContext),
-        hasShownPrompt = false,
-        userDeclined = false,
-      )
+  private fun computeNotificationPermissionStatus(
+    shouldShowRationale: Boolean = latestShouldShowRationale,
+  ): NotificationPermissionStatus {
+    notificationManager?.permissionStatus(shouldShowRationale)?.let { return it }
+    val requiresRuntime = NotificationPermissionHelper.requiresRuntimePermission()
+    val isGranted = NotificationPermissionHelper.isPostNotificationsGranted(appContext)
+    return NotificationPermissionStatus(
+      requiresRuntimePermission = requiresRuntime,
+      isPostNotificationsGranted = isGranted,
+      areOsNotificationsEnabled = NotificationPermissionHelper.areOsNotificationsEnabled(appContext),
+      hasShownPrompt = false,
+      userDeclined = false,
+      systemPermissionRequested = false,
+      shouldShowRationale = requiresRuntime && !isGranted && shouldShowRationale,
+    )
+  }
 
-  fun onMeaningfulTaskCompleted() {
-    if (_showOnboarding.value) return
+  fun refreshNotificationPermissionStatus(
+    shouldShowRationale: Boolean = latestShouldShowRationale,
+  ): NotificationPermissionStatus {
+    latestShouldShowRationale = shouldShowRationale
+    val live = computeNotificationPermissionStatus(shouldShowRationale)
+    _notificationPermissionStatus.value = live
+    return live
+  }
+
+  fun getNotificationPermissionStatus(): NotificationPermissionStatus =
+    refreshNotificationPermissionStatus(latestShouldShowRationale)
+
+  private fun maybeOfferNotificationPermissionExplanation(): Boolean {
     val mgr = notificationManager
     if (mgr != null && mgr.shouldOfferPermissionPromptAfterTask()) {
       mgr.preferencesStore.recordExplanationShown()
+      refreshNotificationPermissionStatus()
+      permissionDialogActiveOrJustHandled = true
       _showNotificationPermissionPrompt.value = true
+      return true
+    }
+    return false
+  }
+
+  private fun isNotificationPermissionFlowCompleted(): Boolean {
+    if (!NotificationPermissionHelper.requiresRuntimePermission()) return true
+    if (NotificationPermissionHelper.isPostNotificationsGranted(appContext)) return true
+    val mgr = notificationManager ?: return true
+    val s = mgr.preferencesStore.state.value
+    return s.hasShownPermissionPrompt || s.userDeclinedPermission || s.systemPermissionRequested
+  }
+
+  private fun checkIsPocketPdfDefaultPdfHandler(): Boolean {
+    val confirmed =
+      runCatching { defaultPdfHandlerChecker.isPocketPdfDefaultPdfHandler(appContext) }
+        .getOrDefault(false)
+    engagementStore.syncDefaultReaderSystemStatus(confirmed)
+    return confirmed
+  }
+
+  fun refreshDefaultPdfReaderStatus(): Boolean {
+    val confirmed = checkIsPocketPdfDefaultPdfHandler()
+    _isPocketPdfDefaultReader.value = confirmed
+    return confirmed
+  }
+
+  fun onHostCreated(isInitialCreation: Boolean, hasIncomingExternalDocument: Boolean = false) {
+    if (hasIncomingExternalDocument) {
+      hasExternalDocumentOpenInSession = true
+    }
+    if (isInitialCreation && !hasRecordedLaunchForSession) {
+      hasRecordedLaunchForSession = true
+      engagementStore.recordGenuineAppLaunch()
+    }
+    refreshDefaultPdfReaderStatus()
+  }
+
+  private fun canShowEngagementDialogNow(): Boolean {
+    if (_activeEngagementDialog.value != ActiveEngagementDialog.NONE) return false
+    if (hasShownEngagementDialogThisSession) return false
+    if (_showOnboarding.value) return false
+    if (_showNotificationPermissionPrompt.value) return false
+    if (_showStoragePermissionPrompt.value) return false
+    if (_isBusy.value) return false
+    if (_toolResultModal.value != null) return false
+    if (_pendingUnlockTarget.value != null) return false
+    if (_showSupportWelcomeBackDialog.value) return false
+    if (_showPrivacyDialog.value) return false
+    return true
+  }
+
+  private fun maybeOfferDefaultReaderAfterNotificationFlow(): Boolean {
+    if (hasExternalDocumentOpenInSession || _pendingViewerNav.value != null) return false
+    if (!canShowEngagementDialogNow()) return false
+    val isDefault = refreshDefaultPdfReaderStatus()
+    val notificationDone = isNotificationPermissionFlowCompleted()
+    if (
+      engagementStore.shouldOfferDefaultReaderAfterNotificationFlow(
+        isSystemConfirmedDefault = isDefault,
+        notificationFlowCompleted = notificationDone,
+      )
+    ) {
+      engagementStore.recordDefaultReaderPromptShown()
+      hasShownEngagementDialogThisSession = true
+      _activeEngagementDialog.value = ActiveEngagementDialog.DEFAULT_PDF_READER
+      return true
+    }
+    return false
+  }
+
+  private fun evaluateEngagementAfterTask(): Boolean {
+    if (!canShowEngagementDialogNow()) return false
+    val isDefault = refreshDefaultPdfReaderStatus()
+    val notificationDone = isNotificationPermissionFlowCompleted()
+
+    // Never show review immediately after a permission dialog in the same action; require a fresh
+    // meaningful task once the permission dialog is behind the user.
+    if (!permissionDialogActiveOrJustHandled && engagementStore.shouldOfferReviewAfterTask()) {
+      engagementStore.recordReviewPromptShown()
+      hasShownEngagementDialogThisSession = true
+      _activeEngagementDialog.value = ActiveEngagementDialog.SMART_REVIEW
+      return true
+    }
+    permissionDialogActiveOrJustHandled = false
+
+    if (
+      engagementStore.shouldOfferDefaultReaderAfterTask(
+        isSystemConfirmedDefault = isDefault,
+        notificationFlowCompleted = notificationDone,
+      )
+    ) {
+      engagementStore.recordDefaultReaderPromptShown()
+      hasShownEngagementDialogThisSession = true
+      _activeEngagementDialog.value = ActiveEngagementDialog.DEFAULT_PDF_READER
+      return true
+    }
+    return false
+  }
+
+  fun onMeaningfulTaskCompleted() {
+    if (_showOnboarding.value) return
+    engagementStore.recordMeaningfulTaskCompleted()
+    if (maybeOfferNotificationPermissionExplanation()) {
+      // Never overlap notification permission prompt with default-reader or review invitations.
       return
     }
-    if (!_showNotificationPermissionPrompt.value &&
-      storageAccessManager?.shouldOfferStorageAccessPrompt() == true
-    ) {
-      storageAccessManager.recordExplanationShown()
-      _showStoragePermissionPrompt.value = true
+    if (_toolResultModal.value != null || _isBusy.value) {
+      pendingEngagementEvaluationAfterModal = true
+      return
     }
+    evaluateEngagementAfterTask()
+  }
+
+  fun requestDefaultPdfSelectionIntent(fromInvitationDialog: Boolean = true): android.content.Intent? {
+    if (fromInvitationDialog) {
+      _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    }
+    if (refreshDefaultPdfReaderStatus()) {
+      _statusBanner.value = "Pocket PDF is already set as your default PDF reader."
+      return null
+    }
+    val intent = defaultPdfHandlerChecker.createSelectionFlowIntent(appContext)
+    if (intent != null) {
+      pendingDefaultSelectionFlowReturn = true
+    }
+    return intent
+  }
+
+  fun onDefaultPdfReaderMaybeLater() {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    engagementStore.recordDefaultReaderDismissed(dismissForever = false, userDeclined = false)
+  }
+
+  fun onDefaultPdfReaderDontAskAgain() {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    engagementStore.recordDefaultReaderDismissed(dismissForever = true)
+  }
+
+  fun onDefaultPdfSelectionFlowReturned() {
+    if (!pendingDefaultSelectionFlowReturn) {
+      refreshDefaultPdfReaderStatus()
+      return
+    }
+    pendingDefaultSelectionFlowReturn = false
+    val confirmed = refreshDefaultPdfReaderStatus()
+    if (confirmed) {
+      _statusBanner.value = "Pocket PDF is now your default PDF reader."
+    } else {
+      // User declined or picked another app ("Just Once" / other viewer) — never claim default,
+      // never show an error, and never interrupt work.
+      engagementStore.recordDefaultReaderDismissed(dismissForever = false, userDeclined = true)
+    }
+  }
+
+  fun onRatePocketPdfSelected(activity: Activity) {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    engagementStore.recordReviewRateAccepted()
+    inAppReviewGateway.launchInAppReview(activity) { outcome ->
+      when (outcome) {
+        ReviewLaunchOutcome.FlowCompleted -> Unit
+        is ReviewLaunchOutcome.ApiUnavailable -> {
+          _activeEngagementDialog.value = ActiveEngagementDialog.PLAY_STORE_REVIEW_FALLBACK
+        }
+      }
+    }
+  }
+
+  fun onReviewMaybeLater() {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    engagementStore.recordReviewMaybeLater()
+  }
+
+  fun onReviewNeverAskAgain() {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    engagementStore.recordReviewNeverAskAgain()
+  }
+
+  fun onOpenPlayStoreListing(context: Context) {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
+    PlayStoreListingHelper.openPlayStoreListing(context)
+  }
+
+  fun dismissPlayStoreReviewFallback() {
+    _activeEngagementDialog.value = ActiveEngagementDialog.NONE
   }
 
   fun requestNotificationPermissionPromptManually() {
@@ -386,13 +695,23 @@ class PocketPdfViewModel(
       // Already granted — preserve existing grant and do not overwrite or re-ask.
       return
     }
-    _showNotificationPermissionPrompt.value = true
+    if (current.canRequestRuntimePermission) {
+      permissionDialogActiveOrJustHandled = true
+      _showNotificationPermissionPrompt.value = true
+    }
   }
 
   fun dismissNotificationPermissionPrompt(userDeclined: Boolean) {
     _showNotificationPermissionPrompt.value = false
     if (userDeclined) {
       notificationManager?.preferencesStore?.recordUserDeclinedPermissionPrompt()
+    }
+    val updated = getNotificationPermissionStatus()
+    permissionDialogActiveOrJustHandled = true
+    // If the user tapped "Not Now" (or runtime prompt isn't launchable), notification flow is now
+    // dismissed, so offer Default PDF Reader cleanly without stacking over a system dialog.
+    if (userDeclined || !updated.canRequestRuntimePermission) {
+      maybeOfferDefaultReaderAfterNotificationFlow()
     }
   }
 
@@ -472,12 +791,35 @@ class PocketPdfViewModel(
     }
   }
 
-  fun onSystemNotificationPermissionResult(granted: Boolean) {
+  private fun syncAnnouncementTopicSubscription() {
+    val updatesEnabled =
+      notificationManager?.preferencesStore?.state?.value?.appUpdatesEnabled ?: true
+    fcmTopicManager?.syncSubscription(
+      updatesEnabled = updatesEnabled,
+    )
+  }
+
+  fun onSystemNotificationPermissionResult(
+    granted: Boolean,
+    shouldShowRationale: Boolean = false,
+  ) {
     _showNotificationPermissionPrompt.value = false
+    permissionDialogActiveOrJustHandled = true
+    latestShouldShowRationale = if (granted) false else shouldShowRationale
     notificationManager?.preferencesStore?.recordSystemPermissionOutcome(granted)
+    permissionsManager?.refreshAll()
+    val updated = refreshNotificationPermissionStatus(latestShouldShowRationale)
+    syncAnnouncementTopicSubscription()
     _statusBanner.value =
-      if (granted) "Notifications enabled for PDF tasks & updates."
-      else "Notifications stay off. Your In-App Notification Center will still keep task updates."
+      when {
+        granted && updated.canPostSystemNotifications ->
+          "Notifications enabled for PDF tasks & updates."
+        granted && !updated.areOsNotificationsEnabled ->
+          "Permission granted, but Android notifications are turned off in System Settings."
+        else ->
+          "Notifications stay off. Your In-App Notification Center will still keep task updates."
+      }
+    maybeOfferDefaultReaderAfterNotificationFlow()
   }
 
   fun openAndroidNotificationSettings() {
@@ -486,6 +828,7 @@ class PocketPdfViewModel(
 
   fun setNotificationSetting(group: NotificationSettingGroup, enabled: Boolean) {
     notificationManager?.preferencesStore?.setSettingGroupEnabled(group, enabled)
+    syncAnnouncementTopicSubscription()
   }
 
   fun markNotificationRead(id: Long) {
@@ -522,13 +865,23 @@ class PocketPdfViewModel(
     onMeaningfulTaskCompleted()
   }
 
-  fun initializeConsentAndAds(activity: Activity) {
-    consentManager.gatherConsent(activity) { useNpa ->
-      rewardedAdManager.initializeAndLoadIfAllowed(
-        canRequestAds = true,
-        useNonPersonalizedOnly = useNpa,
-      )
-    }
+  fun initializeConsentAndAds(activity: Activity, forceRetry: Boolean = false) {
+    consentManager.gatherConsent(
+      activity = activity,
+      forceRetry = forceRetry,
+      onConsentBlockedOrFailed = { errorMsg ->
+        if (!consentManager.uiState.value.canRequestAds && !errorMsg.isNullOrBlank()) {
+          rewardedAdManager.onConsentError(errorMsg)
+        }
+      },
+      onConsentReadyToRequestAds = { useNpa ->
+        rewardedAdManager.initializeAndLoadIfAllowed(
+          canRequestAds = true,
+          useNonPersonalizedOnly = useNpa,
+          manualRetry = forceRetry,
+        )
+      },
+    )
   }
 
   fun openPrivacyOptions(activity: Activity) {
@@ -550,7 +903,7 @@ class PocketPdfViewModel(
   }
 
   fun selectOrUnlockTheme(theme: SketchColorTheme) {
-    if (com.example.ads.DailyAllowanceManager.IS_UNLIMITED_LAUNCH_MODE || theme.isFreeDefault || theme.id in unlockedThemes.value) {
+    if (theme.isFreeDefault || theme.id in unlockedThemes.value) {
       if (ThemeFontPrefs.setActiveTheme(appContext, theme)) {
         prefs.edit().remove(KEY_DARK_MODE).apply()
         _isDarkModeOverride.value = null
@@ -568,9 +921,14 @@ class PocketPdfViewModel(
     darkMode: Boolean,
     bgConfig: ThemeBackgroundConfig,
   ) {
-    ThemeFontPrefs.unlockTheme(appContext, theme, setAsActive = true)
-    applyDarkOverrideAndBg(darkMode = darkMode, bgConfig = bgConfig)
-    _statusBanner.value = "Applied ${theme.displayName} theme"
+    val isUnlocked = theme.isFreeDefault || theme.id in unlockedThemes.value
+    if (isUnlocked) {
+      ThemeFontPrefs.setActiveTheme(appContext, theme)
+      applyDarkOverrideAndBg(darkMode = darkMode, bgConfig = bgConfig)
+      _statusBanner.value = "Applied ${theme.displayName} theme"
+    } else {
+      requestUnlockTarget(RewardUnlockTarget.Theme(theme))
+    }
   }
 
   fun applyCustomThemeFromStudio(
@@ -649,11 +1007,19 @@ class PocketPdfViewModel(
       val rawResult =
         withContext(Dispatchers.IO) {
           runCatching {
+            UriBoundaryValidator.requireExternalImportUri(appContext, uri)
+            permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
             appContext.contentResolver.openInputStream(uri)?.use { stream ->
-              val bytes = stream.readBytes()
-              if (bytes.size > 64 * 1024) {
-                error("Theme file exceeds the 64 KB safety limit.")
-              }
+              val bytes =
+                try {
+                  com.example.security.OfficeArchiveSecurity.readStreamWithLimit(
+                    stream,
+                    64L * 1024L,
+                    "theme file",
+                  )
+                } catch (_: com.example.security.OfficeArchiveSecurity.UnsafeArchiveException) {
+                  error("Theme file exceeds the 64 KB safety limit.")
+                }
               bytes.toString(Charsets.UTF_8)
             } ?: error("Unable to open selected file.")
           }
@@ -710,19 +1076,34 @@ class PocketPdfViewModel(
   }
 
   fun selectOrUnlockFont(font: AppFontStyle) {
-    if (com.example.ads.DailyAllowanceManager.IS_UNLIMITED_LAUNCH_MODE || font.isFreeDefault || font.id in unlockedFonts.value) {
-      if (ThemeFontPrefs.setActiveFont(appContext, font)) {
-        _statusBanner.value = "Applied font: ${font.displayName}"
-      } else {
-        requestUnlockTarget(RewardUnlockTarget.Font(font))
-      }
-    } else {
-      requestUnlockTarget(RewardUnlockTarget.Font(font))
-    }
+    ThemeFontPrefs.setActiveFont(appContext, font)
+    _statusBanner.value = "Applied font: ${font.displayName}"
   }
 
+  fun requestEarnCreditsAd() {
+    val amount = CreditCostConfig.creditsPerRewardedAd(appContext)
+    requestUnlockTarget(RewardUnlockTarget.WalletCredits(amount))
+  }
+
+  @Suppress("UNUSED_PARAMETER")
   fun requestRewardPrompt(rewardType: RewardType) {
-    requestUnlockTarget(RewardUnlockTarget.Batch(rewardType))
+    requestEarnCreditsAd()
+  }
+
+  fun onRewardsCenterEntered(activity: Activity? = null) {
+    if (!isOnlineNow()) return
+    val state = consentState.value
+    if (state.canRequestAds) {
+      if (!rewardedAdManager.isAdReady()) {
+        rewardedAdManager.initializeAndLoadIfAllowed(
+          canRequestAds = true,
+          useNonPersonalizedOnly = state.useNonPersonalizedOnly,
+          manualRetry = false,
+        )
+      }
+    } else if (activity != null) {
+      initializeConsentAndAds(activity, forceRetry = false)
+    }
   }
 
   fun requestUnlockTarget(target: RewardUnlockTarget) {
@@ -733,12 +1114,13 @@ class PocketPdfViewModel(
       return
     }
     _pendingUnlockTarget.value = target
-    if (rewardedAdManager.loadState.value !is AdLoadState.Ready && consentState.value.canRequestAds) {
+    val loadState = rewardedAdManager.loadState.value
+    if (loadState is AdLoadState.Idle && consentState.value.canRequestAds) {
       rewardedAdManager.initializeAndLoadIfAllowed(
         canRequestAds = true,
         useNonPersonalizedOnly = consentState.value.useNonPersonalizedOnly,
+        manualRetry = false,
       )
-      rewardedAdManager.preloadRewardedAd(forceRetry = true)
     }
   }
 
@@ -768,15 +1150,19 @@ class PocketPdfViewModel(
   }
 
   fun retryLoadAd(activity: Activity? = null) {
+    if (!isOnlineNow()) {
+      _statusBanner.value = "Internet connection required to retry loading advertisements."
+      return
+    }
     val state = consentManager.uiState.value
     if (state.canRequestAds) {
       rewardedAdManager.initializeAndLoadIfAllowed(
         canRequestAds = true,
         useNonPersonalizedOnly = state.useNonPersonalizedOnly,
+        manualRetry = true,
       )
-      rewardedAdManager.preloadRewardedAd(forceRetry = true)
     } else if (activity != null) {
-      initializeConsentAndAds(activity)
+      initializeConsentAndAds(activity, forceRetry = true)
     } else {
       _statusBanner.value = "Consent is required before requesting rewarded ads."
     }
@@ -786,12 +1172,60 @@ class PocketPdfViewModel(
     rewardedAdManager.clearDisplayState()
   }
 
+  fun openSupportKori(context: Context): SupportKoriLaunchResult {
+    val result =
+      supportKoriLauncher.openSupportPage(
+        context = context,
+        uri = Uri.parse(SupportKoriLauncher.SUPPORT_KORI_URL),
+      )
+    when (result) {
+      is SupportKoriLaunchResult.Launched -> {
+        pendingSupportKoriVisit = true
+      }
+      is SupportKoriLaunchResult.BrowserUnavailable -> {
+        pendingSupportKoriVisit = false
+        _statusBanner.value = result.reason
+      }
+      is SupportKoriLaunchResult.BlockedUnsafeUrl -> {
+        pendingSupportKoriVisit = false
+        _statusBanner.value = "Blocked unsafe support URL."
+      }
+    }
+    return result
+  }
+
+  fun onHostResumed(shouldShowRationale: Boolean = latestShouldShowRationale) {
+    val canPost = NotificationPermissionHelper.canPostSystemNotifications(appContext)
+    notificationManager?.preferencesStore?.syncWithSystemPermissionState(canPost)
+    permissionsManager?.refreshAll()
+    storageAccessManager?.refreshStatus()
+    refreshNotificationPermissionStatus(shouldShowRationale)
+    if (pendingDefaultSelectionFlowReturn) {
+      onDefaultPdfSelectionFlowReturned()
+    } else {
+      refreshDefaultPdfReaderStatus()
+    }
+    syncAnnouncementTopicSubscription()
+    if (pendingSupportKoriVisit) {
+      pendingSupportKoriVisit = false
+      _showSupportWelcomeBackDialog.value = true
+    }
+  }
+
+  fun dismissSupportWelcomeBackDialog() {
+    _showSupportWelcomeBackDialog.value = false
+  }
+
   fun clearStatusBanner() {
     _statusBanner.value = null
   }
 
   fun dismissToolResultModal() {
     _toolResultModal.value = null
+    if (pendingEngagementEvaluationAfterModal) {
+      pendingEngagementEvaluationAfterModal = false
+      evaluateEngagementAfterTask()
+    }
   }
 
   // ===========================================================================
@@ -800,6 +1234,7 @@ class PocketPdfViewModel(
 
   fun importPdf(uri: Uri, openAfter: Boolean = true) {
     runTaskImmediate("Importing document") {
+      UriBoundaryValidator.requireExternalImportUri(appContext, uri)
       permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
       val saved = pdfRepository.importDocument(uri)
       val format = DocumentFormat.fromManagedEntity(saved)
@@ -815,6 +1250,31 @@ class PocketPdfViewModel(
     }
   }
 
+  fun importInternalSignedPdf(signedFile: File) {
+    runTaskImmediate("Saving signed PDF copy") {
+      val allowedCacheSigned = File(appContext.cacheDir, "signed_exports")
+      val isKnownInternal =
+        UriBoundaryValidator.isWithinDirectory(signedFile, allowedCacheSigned) ||
+          UriBoundaryValidator.isWithinDirectory(signedFile, appContext.filesDir)
+      require(isKnownInternal && signedFile.exists()) {
+        "Signed PDF file could not be verified."
+      }
+      val savedFile = pdfEngine.saveAsCopy(signedFile, signedFile.nameWithoutExtension)
+      val saved = pdfRepository.registerFile(savedFile)
+      _pendingViewerNav.value =
+        PendingViewerNavigation(
+          pdfId = saved.id,
+          mode = ViewerLaunchMode.VIEW,
+          isUniversalDocument = false,
+        )
+      "Opened \"${saved.displayName}\" (PDF)"
+    }
+  }
+
+  fun rejectBlockedExternalImport() {
+    _statusBanner.value = "Cannot open files from internal app storage."
+  }
+
   fun openExternalPdfUri(uri: Uri) {
     openExternalDocumentUris(listOf(uri))
   }
@@ -826,8 +1286,12 @@ class PocketPdfViewModel(
       var importedCount = 0
       var lastError: String? = null
       uris.forEach { uri ->
-        permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
-        val result = runCatching { pdfRepository.importDocument(uri) }
+        val result =
+          runCatching {
+            UriBoundaryValidator.requireExternalImportUri(appContext, uri)
+            permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
+            pdfRepository.importDocument(uri)
+          }
         result
           .onSuccess { saved ->
             importedCount++
@@ -857,30 +1321,43 @@ class PocketPdfViewModel(
     }
   }
 
-  fun convertDocumentToPdf(doc: ManagedPdfEntity, backgroundIfLarge: Boolean = false) {
-    val file = File(doc.filePath)
-    if (!file.exists()) {
-      val msg = "Source file '${doc.displayName}' is missing from storage."
-      _statusBanner.value = msg
-      notificationManager?.notifyProcessingError("Convert to PDF", msg)
-      return
-    }
-    if (backgroundIfLarge && file.length() > 512_000L) {
-      BackgroundDocumentWorkScheduler.enqueueConversionToPdf(appContext, doc.id)
-      _statusBanner.value = "Converting \"${doc.displayName}\" in background…"
-      return
-    }
-    runTaskImmediate("Converting to PDF") {
-      val converted = pdfRepository.convertDocumentToPdf(doc)
-      _pendingViewerNav.value = PendingViewerNavigation(converted.id, ViewerLaunchMode.VIEW, false)
-      notificationManager?.notifyConversionComplete(
-        title = "PDF Conversion Complete",
-        message = "Converted \"${doc.displayName}\" to \"${converted.displayName}\" (${converted.pageCount} page(s)).",
-        pdfId = converted.id,
-        filePath = converted.filePath,
+  suspend fun ensurePdfReadable(doc: ManagedPdfEntity): ManagedPdfEntity? =
+    pdfRepository.ensureDocumentFileAvailable(doc)
+
+  private suspend fun requireAvailableDocument(doc: ManagedPdfEntity): ManagedPdfEntity =
+    pdfRepository.ensureDocumentFileAvailable(doc)
+      ?: throw IllegalStateException(
+        "\"${doc.displayName}\" was moved, deleted, or is no longer accessible. Please select the file again."
       )
-      onMeaningfulTaskCompleted()
-      "Converted to \"${converted.displayName}\""
+
+  fun convertDocumentToPdf(doc: ManagedPdfEntity, backgroundIfLarge: Boolean = false) {
+    viewModelScope.launch {
+      val resolved =
+        withContext(Dispatchers.IO) { pdfRepository.ensureDocumentFileAvailable(doc) }
+      if (resolved == null) {
+        val msg = "\"${doc.displayName}\" was moved or deleted from storage. Re-import the file to continue."
+        _statusBanner.value = msg
+        notificationManager?.notifyProcessingError("Convert to PDF", msg)
+        return@launch
+      }
+      val file = File(resolved.filePath)
+      if (backgroundIfLarge && file.length() > 512_000L) {
+        BackgroundDocumentWorkScheduler.enqueueConversionToPdf(appContext, resolved.id)
+        _statusBanner.value = "Converting \"${resolved.displayName}\" in background…"
+        return@launch
+      }
+      runTaskImmediate("Converting to PDF") {
+        val converted = pdfRepository.convertDocumentToPdf(resolved)
+        _pendingViewerNav.value = PendingViewerNavigation(converted.id, ViewerLaunchMode.VIEW, false)
+        notificationManager?.notifyConversionComplete(
+          title = "PDF Conversion Complete",
+          message = "Converted \"${resolved.displayName}\" to \"${converted.displayName}\" (${converted.pageCount} page(s)).",
+          pdfId = converted.id,
+          filePath = converted.filePath,
+        )
+        onMeaningfulTaskCompleted()
+        "Converted to \"${converted.displayName}\""
+      }
     }
   }
 
@@ -963,6 +1440,8 @@ class PocketPdfViewModel(
 
   fun openDirectPdfInViewer(uri: Uri, mode: ViewerLaunchMode) {
     runTaskImmediate("Opening PDF") {
+      UriBoundaryValidator.requireExternalImportUri(appContext, uri)
+      permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
       val saved = pdfRepository.importPdf(uri)
       _pendingViewerNav.value = PendingViewerNavigation(saved.id, mode)
       "Opened \"${saved.displayName}\""
@@ -976,6 +1455,10 @@ class PocketPdfViewModel(
   ) {
     if (uris.isEmpty()) return
     runTaskImmediate("Preparing ${mode.title}") {
+      uris.forEach {
+        UriBoundaryValidator.requireExternalImportUri(appContext, it)
+        permissionsManager?.tryPersistOpenedUri(it, writeable = false)
+      }
       val staged = uris.map { pdfEngine.stageTempPdfFromUri(it) }
       _directWorkspaceSession.value = DirectWorkspaceSession(mode, staged)
       onReady()
@@ -988,6 +1471,11 @@ class PocketPdfViewModel(
     action: com.example.ui.components.PdfToolAction,
     activity: Activity,
   ) {
+    if (UriBoundaryValidator.isPrivateInternalFileUri(appContext, uri)) {
+      rejectBlockedExternalImport()
+      return
+    }
+    permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
     when (action) {
       com.example.ui.components.PdfToolAction.PDF_TO_JPG ->
         runTaskImmediate("Exporting PDF to JPG") {
@@ -1243,6 +1731,8 @@ class PocketPdfViewModel(
 
   fun convertDocxToPdf(uri: Uri, openAfter: Boolean = true) {
     runTaskImmediate("Converting DOCX to PDF") {
+      UriBoundaryValidator.requireExternalImportUri(appContext, uri)
+      permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
       val saved = pdfRepository.convertDocxToPdf(uri)
       if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
       notificationManager?.notifyConversionComplete(
@@ -1257,6 +1747,8 @@ class PocketPdfViewModel(
 
   fun convertPptxToPdf(uri: Uri, openAfter: Boolean = true) {
     runTaskImmediate("Converting PPT to PDF") {
+      UriBoundaryValidator.requireExternalImportUri(appContext, uri)
+      permissionsManager?.tryPersistOpenedUri(uri, writeable = false)
       val saved = pdfRepository.convertPptxToPdf(uri)
       if (openAfter) _pendingViewerNav.value = PendingViewerNavigation(saved.id)
       notificationManager?.notifyConversionComplete(
@@ -1274,7 +1766,8 @@ class PocketPdfViewModel(
     quality: CompressionQuality = CompressionQuality.MEDIUM,
   ) {
     runTaskImmediate("Compressing PDF (${quality.label})") {
-      val (saved, report) = pdfRepository.compressPdf(pdf, quality)
+      val available = requireAvailableDocument(pdf)
+      val (saved, report) = pdfRepository.compressPdf(available, quality)
       val origKb = (report.originalBytes / 1024L).coerceAtLeast(1L)
       val newKb = (report.compressedBytes / 1024L).coerceAtLeast(1L)
       val summary =
@@ -1301,18 +1794,19 @@ class PocketPdfViewModel(
 
   fun exportPdfToJpgs(pdf: ManagedPdfEntity) {
     runTaskImmediate("Exporting PDF to JPG") {
-      val jpgFiles = pdfEngine.exportPagesAsJpgs(File(pdf.filePath))
+      val available = requireAvailableDocument(pdf)
+      val jpgFiles = pdfEngine.exportPagesAsJpgs(File(available.filePath))
       _toolResultModal.value =
         ToolResultModal.ExportedFiles(
           title = "PDF to JPG Complete",
-          subtitle = "${jpgFiles.size} JPG images saved locally for \"${pdf.displayName}\".",
+          subtitle = "${jpgFiles.size} JPG images saved locally for \"${available.displayName}\".",
           files = jpgFiles,
           mimeType = "image/jpeg",
         )
       notificationManager?.notifyConversionComplete(
         title = "PDF to JPG Complete",
-        message = "Exported ${jpgFiles.size} JPG image(s) for \"${pdf.displayName}\".",
-        pdfId = pdf.id,
+        message = "Exported ${jpgFiles.size} JPG image(s) for \"${available.displayName}\".",
+        pdfId = available.id,
       )
       onMeaningfulTaskCompleted()
       "Exported ${jpgFiles.size} JPG page(s)"
@@ -1321,7 +1815,8 @@ class PocketPdfViewModel(
 
   fun convertPdfToWord(pdf: ManagedPdfEntity) {
     runTaskImmediate("Converting PDF to Word (.docx)") {
-      val docx = pdfEngine.convertPdfToDocx(File(pdf.filePath))
+      val available = requireAvailableDocument(pdf)
+      val docx = pdfEngine.convertPdfToDocx(File(available.filePath))
       _toolResultModal.value =
         ToolResultModal.ExportedFiles(
           title = "PDF to Word Complete",
@@ -1331,18 +1826,19 @@ class PocketPdfViewModel(
         )
       notificationManager?.notifyConversionComplete(
         title = "PDF to Word Complete",
-        message = "Converted \"${pdf.displayName}\" to ${docx.name}.",
-        pdfId = pdf.id,
+        message = "Converted \"${available.displayName}\" to ${docx.name}.",
+        pdfId = available.id,
         destination = NotificationDestinationType.FILES,
       )
       onMeaningfulTaskCompleted()
-      "Converted \"${pdf.displayName}\" to ${docx.name}"
+      "Converted \"${available.displayName}\" to ${docx.name}"
     }
   }
 
   fun convertPdfToPpt(pdf: ManagedPdfEntity) {
     runTaskImmediate("Converting PDF to PPT (.pptx)") {
-      val pptx = pdfEngine.convertPdfToPptx(File(pdf.filePath))
+      val available = requireAvailableDocument(pdf)
+      val pptx = pdfEngine.convertPdfToPptx(File(available.filePath))
       _toolResultModal.value =
         ToolResultModal.ExportedFiles(
           title = "PDF to PPT Complete",
@@ -1352,37 +1848,41 @@ class PocketPdfViewModel(
         )
       notificationManager?.notifyConversionComplete(
         title = "PDF to PPT Complete",
-        message = "Converted \"${pdf.displayName}\" to ${pptx.name}.",
-        pdfId = pdf.id,
+        message = "Converted \"${available.displayName}\" to ${pptx.name}.",
+        pdfId = available.id,
         destination = NotificationDestinationType.FILES,
       )
       onMeaningfulTaskCompleted()
-      "Converted \"${pdf.displayName}\" to ${pptx.name}"
+      "Converted \"${available.displayName}\" to ${pptx.name}"
     }
   }
 
   fun lockPdf(pdf: ManagedPdfEntity, password: String) {
     runTaskImmediate("Locking PDF") {
-      val saved = pdfRepository.lockPdf(pdf, password)
+      val available = requireAvailableDocument(pdf)
+      val saved = pdfRepository.lockPdf(available, password)
       "Locked copy saved as \"${saved.displayName}\""
     }
   }
 
   fun unlockPdf(pdf: ManagedPdfEntity, password: String) {
     runTaskImmediate("Unlocking PDF") {
-      val saved = pdfRepository.unlockPdf(pdf, password)
+      val available = requireAvailableDocument(pdf)
+      val saved = pdfRepository.unlockPdf(available, password)
       _pendingViewerNav.value = PendingViewerNavigation(saved.id)
       "Unlocked copy saved as \"${saved.displayName}\""
     }
   }
 
   fun printPdf(activity: Activity, pdf: ManagedPdfEntity) {
-    val file = File(pdf.filePath)
-    if (!file.exists()) {
-      _statusBanner.value = "PDF file could not be found."
-      return
+    viewModelScope.launch {
+      val resolved = withContext(Dispatchers.IO) { pdfRepository.ensureDocumentFileAvailable(pdf) }
+      if (resolved == null) {
+        _statusBanner.value = "\"${pdf.displayName}\" was moved or deleted from storage."
+        return@launch
+      }
+      PdfPrintHelper.printPdf(activity, File(resolved.filePath), resolved.displayName)
     }
-    PdfPrintHelper.printPdf(activity, file, pdf.displayName)
   }
 
   fun mergePdfs(selected: List<ManagedPdfEntity>, outputName: String) {
@@ -1391,11 +1891,12 @@ class PocketPdfViewModel(
       return
     }
     runTaskImmediate("Merging PDFs") {
-      val saved = pdfRepository.mergePdfs(selected, outputName)
+      val resolvedList = selected.map { requireAvailableDocument(it) }
+      val saved = pdfRepository.mergePdfs(resolvedList, outputName)
       _pendingViewerNav.value = PendingViewerNavigation(saved.id)
       notificationManager?.notifyConversionComplete(
         title = "PDF Merge Complete",
-        message = "Merged ${selected.size} PDFs into \"${saved.displayName}\" (${saved.pageCount} pages).",
+        message = "Merged ${resolvedList.size} PDFs into \"${saved.displayName}\" (${saved.pageCount} pages).",
         pdfId = saved.id,
       )
       onMeaningfulTaskCompleted()
@@ -1405,7 +1906,8 @@ class PocketPdfViewModel(
 
   fun splitPdf(pdf: ManagedPdfEntity, startPage: Int, endPage: Int, outputName: String) {
     runTaskImmediate("Splitting PDF") {
-      val saved = pdfRepository.splitPdf(pdf, startPage, endPage, outputName)
+      val available = requireAvailableDocument(pdf)
+      val saved = pdfRepository.splitPdf(available, startPage, endPage, outputName)
       notificationManager?.notifyConversionComplete(
         title = "PDF Split Complete",
         message = "Extracted pages $startPage–$endPage into \"${saved.displayName}\".",
@@ -1517,7 +2019,8 @@ class PocketPdfViewModel(
 
   fun savePdfAsCopy(pdf: ManagedPdfEntity, newDisplayName: String) {
     runTaskImmediate("Saving copy") {
-      val copy = pdfRepository.savePdfAsCopy(pdf, newDisplayName)
+      val available = requireAvailableDocument(pdf)
+      val copy = pdfRepository.savePdfAsCopy(available, newDisplayName)
       _pendingViewerNav.value = PendingViewerNavigation(copy.id)
       notificationManager?.notifyExportComplete(
         fileName = copy.displayName,
@@ -1530,21 +2033,25 @@ class PocketPdfViewModel(
   }
 
   suspend fun searchPdf(pdf: ManagedPdfEntity, query: String): List<PdfSearchMatch> =
-    runCatching { pdfEngine.searchTextInPdf(File(pdf.filePath), query) }.getOrDefault(emptyList())
+    runCatching {
+      val available = ensurePdfReadable(pdf) ?: return@runCatching emptyList()
+      pdfEngine.searchTextInPdf(File(available.filePath), query)
+    }.getOrDefault(emptyList())
 
   fun extractSinglePageOcr(pdf: ManagedPdfEntity, pageIndex: Int) {
     runTaskImmediate("Extracting text offline") {
-      val text = pdfEngine.extractTextOffline(File(pdf.filePath), pageIndex)
+      val available = requireAvailableDocument(pdf)
+      val text = pdfEngine.extractTextOffline(File(available.filePath), pageIndex)
       _toolResultModal.value =
         ToolResultModal.TextOutput(
-          title = "OCR Text — ${pdf.displayName} (Page ${pageIndex + 1})",
+          title = "OCR Text — ${available.displayName} (Page ${pageIndex + 1})",
           content = text,
         )
       notificationManager?.notifyOcrComplete(
         title = "OCR Complete",
-        summary = "Extracted text from \"${pdf.displayName}\" (Page ${pageIndex + 1}).",
+        summary = "Extracted text from \"${available.displayName}\" (Page ${pageIndex + 1}).",
         destination = NotificationDestinationType.PDF_VIEWER,
-        pdfId = pdf.id,
+        pdfId = available.id,
       )
       onMeaningfulTaskCompleted()
       "Extracted text offline from page ${pageIndex + 1}"
@@ -1593,7 +2100,14 @@ class PocketPdfViewModel(
   }
 
   fun exportPdfToUri(pdf: ManagedPdfEntity, destinationUri: Uri) {
-    exportFileToUri(File(pdf.filePath), pdf.displayName, destinationUri, pdfId = pdf.id)
+    viewModelScope.launch {
+      val resolved = withContext(Dispatchers.IO) { pdfRepository.ensureDocumentFileAvailable(pdf) }
+      if (resolved == null) {
+        _statusBanner.value = "\"${pdf.displayName}\" was moved or deleted from storage."
+        return@launch
+      }
+      exportFileToUri(File(resolved.filePath), resolved.displayName, destinationUri, pdfId = resolved.id)
+    }
   }
 
   fun exportFileToUri(
@@ -1627,29 +2141,51 @@ class PocketPdfViewModel(
     }
   }
 
-  suspend fun renderPage(pdf: ManagedPdfEntity, pageIndex: Int, widthPx: Int = 1440): Bitmap? =
-    pdfEngine.renderPageBitmap(File(pdf.filePath), pageIndex, widthPx)
+  suspend fun renderPage(pdf: ManagedPdfEntity, pageIndex: Int, widthPx: Int = 1440): Bitmap? {
+    val available = ensurePdfReadable(pdf) ?: return null
+    return pdfEngine.renderPageBitmap(File(available.filePath), pageIndex, widthPx)
+  }
 
-  suspend fun renderThumbnail(pdf: ManagedPdfEntity): Bitmap? =
-    pdfEngine.renderThumbnailBitmap(File(pdf.filePath), pdf.modifiedAtMs)
+  suspend fun renderThumbnail(pdf: ManagedPdfEntity): Bitmap? {
+    val available = ensurePdfReadable(pdf) ?: return null
+    return pdfEngine.renderThumbnailBitmap(File(available.filePath), available.modifiedAtMs)
+  }
 
-  suspend fun isPdfEncrypted(pdf: ManagedPdfEntity): Boolean =
-    pdfEngine.isPdfEncrypted(File(pdf.filePath))
+  suspend fun isPdfEncrypted(pdf: ManagedPdfEntity): Boolean {
+    val available = ensurePdfReadable(pdf) ?: return false
+    return pdfEngine.isPdfEncrypted(File(available.filePath))
+  }
 
   suspend fun extractSelectablePageAnalysis(
     pdf: ManagedPdfEntity,
     pageIndex: Int,
-  ): com.example.pdf.PdfContentTextEditor.PageInspectionResult =
-    pdfEngine.inspectPageTextSpans(File(pdf.filePath), pageIndex)
+  ): com.example.pdf.PdfContentTextEditor.PageInspectionResult {
+    val available = ensurePdfReadable(pdf)
+      ?: return com.example.pdf.PdfContentTextEditor.PageInspectionResult(
+        spans = emptyList(),
+        analysis = com.example.pdf.PdfPageTextAnalysis(
+          classification = com.example.pdf.PageTextClassification.BLANK_OR_EMPTY,
+          totalSpanCount = 0,
+          directlyEditableCount = 0,
+          imageCount = 0,
+          formXObjectCount = 0,
+          hasEncodingWarnings = false,
+          statusMessage = "PDF file is unavailable.",
+        ),
+      )
+    return pdfEngine.inspectPageTextSpans(File(available.filePath), pageIndex)
+  }
 
   suspend fun recognizeScannedPageWords(
     pdf: ManagedPdfEntity,
     pageIndex: Int,
-  ): List<com.example.pdf.PdfWordBox> =
-    pdfEngine.recognizeScannedPageWords(File(pdf.filePath), pageIndex)
+  ): List<com.example.pdf.PdfWordBox> {
+    val available = ensurePdfReadable(pdf) ?: return emptyList()
+    return pdfEngine.recognizeScannedPageWords(File(available.filePath), pageIndex)
+  }
 
   // ===========================================================================
-  // OPTIONAL BATCH WORKFLOWS (Immediate execution; Reward Center stays optional)
+  // CREDIT-BASED BATCH WORKFLOWS (Unified Wallet with Dedup & Pre-Failure Refund)
   // ===========================================================================
 
   fun tryRunBatchOcr(selected: List<ManagedPdfEntity>) {
@@ -1657,9 +2193,13 @@ class PocketPdfViewModel(
       _statusBanner.value = "Select at least 1 PDF for Batch OCR."
       return
     }
-    runTaskImmediate("Running Batch OCR") {
+    runCreditProtectedBatchTask(
+      feature = CreditFeature.BATCH_OCR,
+      busyLabel = "Running Batch OCR",
+    ) {
+      val resolved = selected.map { requireAvailableDocument(it) }
       val sb = StringBuilder()
-      selected.forEach { pdf ->
+      resolved.forEach { pdf ->
         val file = File(pdf.filePath)
         sb.appendLine("=== ${pdf.displayName} (${pdf.pageCount} pages) ===")
         for (p in 0 until pdf.pageCount) {
@@ -1671,17 +2211,17 @@ class PocketPdfViewModel(
       }
       _toolResultModal.value =
         ToolResultModal.TextOutput(
-          title = "Batch OCR Output (${selected.size} documents)",
+          title = "Batch OCR Output (${resolved.size} documents)",
           content = sb.toString().trim(),
         )
       notificationManager?.notifyOcrComplete(
         title = "Batch OCR Complete",
-        summary = "Extracted text from ${selected.size} PDF document(s).",
+        summary = "Extracted text from ${resolved.size} PDF document(s).",
         destination = NotificationDestinationType.FILES,
-        dedupSuffix = "batch_ocr_${selected.size}",
+        dedupSuffix = "batch_ocr_${resolved.size}",
       )
       onMeaningfulTaskCompleted()
-      "Batch OCR completed for ${selected.size} documents"
+      "Batch OCR completed for ${resolved.size} documents"
     }
   }
 
@@ -1690,9 +2230,13 @@ class PocketPdfViewModel(
       _statusBanner.value = "Select at least 1 PDF for Batch Conversion."
       return
     }
-    runTaskImmediate("Exporting pages to PNG") {
+    runCreditProtectedBatchTask(
+      feature = CreditFeature.BATCH_CONVERT,
+      busyLabel = "Exporting pages to PNG",
+    ) {
+      val resolved = selected.map { requireAvailableDocument(it) }
       val allFiles = mutableListOf<File>()
-      selected.forEach { pdf -> allFiles.addAll(pdfEngine.exportPagesAsPngs(File(pdf.filePath))) }
+      resolved.forEach { pdf -> allFiles.addAll(pdfEngine.exportPagesAsPngs(File(pdf.filePath))) }
       _toolResultModal.value =
         ToolResultModal.ExportedFiles(
           title = "Batch PNG Export Complete",
@@ -1702,7 +2246,7 @@ class PocketPdfViewModel(
         )
       notificationManager?.notifyConversionComplete(
         title = "Batch PNG Export Complete",
-        message = "Exported ${allFiles.size} PNG pages from ${selected.size} PDF(s).",
+        message = "Exported ${allFiles.size} PNG pages from ${resolved.size} PDF(s).",
         destination = NotificationDestinationType.FILES,
         dedupSuffix = "batch_png_${allFiles.size}",
       )
@@ -1716,12 +2260,16 @@ class PocketPdfViewModel(
       _statusBanner.value = "Select at least 1 PDF to rotate."
       return
     }
-    runTaskImmediate("Rotating PDFs") {
-      selected.forEach { pdf ->
+    runCreditProtectedBatchTask(
+      feature = CreditFeature.BATCH_PROCESS,
+      busyLabel = "Rotating PDFs",
+    ) {
+      val resolved = selected.map { requireAvailableDocument(it) }
+      resolved.forEach { pdf ->
         val ops = (0 until pdf.pageCount).map { PageEditOperation(it, degrees) }
         pdfRepository.organizePages(pdf, ops)
       }
-      "Rotated all pages (+${degrees}°) across ${selected.size} PDFs"
+      "Rotated all pages (+${degrees}°) across ${resolved.size} PDFs"
     }
   }
 
@@ -1730,8 +2278,12 @@ class PocketPdfViewModel(
       _statusBanner.value = "Select at least 1 PDF to stamp."
       return
     }
-    runTaskImmediate("Applying batch stamp") {
-      val created = pdfRepository.stampBatch(selected, stampText)
+    runCreditProtectedBatchTask(
+      feature = CreditFeature.BATCH_PROCESS,
+      busyLabel = "Applying batch stamp",
+    ) {
+      val resolved = selected.map { requireAvailableDocument(it) }
+      val created = pdfRepository.stampBatch(resolved, stampText)
       "Stamped ${created.size} PDFs with \"${stampText.ifBlank { "CONFIDENTIAL" }}\""
     }
   }
@@ -1741,10 +2293,77 @@ class PocketPdfViewModel(
       _statusBanner.value = "Select at least 1 PDF to inspect."
       return
     }
-    runTaskImmediate("Inspecting metadata") {
-      val report = pdfEngine.inspectPdfMetadata(selected.map { File(it.filePath) })
+    runCreditProtectedBatchTask(
+      feature = CreditFeature.BATCH_PROCESS,
+      busyLabel = "Inspecting metadata",
+    ) {
+      val resolved = selected.map { requireAvailableDocument(it) }
+      val report = pdfEngine.inspectPdfMetadata(resolved.map { File(it.filePath) })
       _toolResultModal.value = ToolResultModal.MetadataReport(report)
       "Inspected metadata for ${report.size} PDFs"
+    }
+  }
+
+  private fun runCreditProtectedBatchTask(
+    feature: CreditFeature,
+    busyLabel: String,
+    block: suspend () -> String,
+  ) {
+    if (_isBusy.value) return
+    val operationId = "${feature.id}_${UUID.randomUUID()}"
+    viewModelScope.launch {
+      _busyMessage.value = "$busyLabel..."
+      _isBusy.value = true
+      var reservedCost = 0
+      var succeeded = false
+      try {
+        val legacyCredits =
+          withContext(Dispatchers.IO) { DailyAllowanceManager(appContext).readAndClearLegacySavedCredits() }
+        withContext(Dispatchers.IO) {
+          rewardRepository.ensureUnifiedWalletInitialized(legacySharedPrefsCredits = legacyCredits)
+        }
+        val cost = CreditCostConfig.costFor(feature, appContext)
+        when (
+          val reservation =
+            withContext(Dispatchers.IO) {
+              rewardRepository.reserveCreditsForOperation(
+                operationId = operationId,
+                feature = feature,
+                cost = cost,
+              )
+            }
+        ) {
+          is CreditReservationResult.InsufficientCredits -> {
+            _statusBanner.value =
+              "Not enough credits (${reservation.availableCredits} available, ${reservation.requiredCredits} required). Open Rewards Center to earn free credits."
+            return@launch
+          }
+          is CreditReservationResult.DuplicatePrevented -> return@launch
+          is CreditReservationResult.Reserved -> {
+            reservedCost = reservation.costDeducted
+          }
+        }
+        _statusBanner.value = block().ifBlank { busyLabel }
+        succeeded = true
+      } catch (t: Throwable) {
+        if (reservedCost > 0) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching {
+              rewardRepository.refundCreditsForOperation(
+                operationId = operationId,
+                feature = feature,
+                cost = reservedCost,
+              )
+            }
+          }
+        }
+        val errMsg = t.message ?: "Operation could not be completed."
+        _statusBanner.value =
+          if (reservedCost > 0) "$errMsg Credits refunded to your wallet." else errMsg
+        notificationManager?.notifyProcessingError(busyLabel, errMsg)
+      } finally {
+        _isBusy.value = false
+      }
     }
   }
 
@@ -1762,13 +2381,6 @@ class PocketPdfViewModel(
         notificationManager?.notifyProcessingError(busyLabel, errMsg)
       } finally {
         _isBusy.value = false
-        if (succeeded && isOnlineNow()) {
-          if (rewardedAdManager.isAdReady()) {
-            _pendingPostTaskAd.value = System.currentTimeMillis()
-          } else if (consentState.value.canRequestAds) {
-            rewardedAdManager.preloadRewardedAd()
-          }
-        }
       }
     }
   }
@@ -1786,6 +2398,9 @@ class PocketPdfViewModel(
         notificationManager = app.notificationManager,
         storageAccessManager = app.storageAccessManager,
         permissionsManager = app.permissionsManager,
+        supportKoriLauncher = app.supportKoriLauncher,
+        fcmTopicManager = app.fcmTopicManager,
+        engagementStore = app.engagementFrequencyStore,
       ) as T
     }
   }
@@ -1794,6 +2409,7 @@ class PocketPdfViewModel(
     private const val PREFS_NAME = "pocket_pdf_prefs"
     private const val KEY_LANGUAGE = "app_language"
     private const val KEY_DARK_MODE = "dark_mode_override"
+    private const val KEY_PDF_READING_MODE = "pdf_viewer_reading_mode"
     private const val KEY_FEATURE_REQUESTS = "feature_requests"
     private const val KEY_ONBOARDING_DONE = "onboarding_completed_v3"
   }

@@ -291,6 +291,7 @@ class PerformanceOptimizationTest {
           PocketPdfDatabase.MIGRATION_1_2,
           PocketPdfDatabase.MIGRATION_2_3,
           PocketPdfDatabase.MIGRATION_3_4,
+          PocketPdfDatabase.MIGRATION_4_5,
         )
         .allowMainThreadQueries()
         .build()
@@ -320,6 +321,64 @@ class PerformanceOptimizationTest {
       context.deleteDatabase(dbName)
     }
   }
+
+  @Test
+  fun `Room MIGRATION_4_5 consolidates legacy credits into unifiedCredits without losing balance`() =
+    runTest {
+      val dbName = "migration_v4_v5_${System.nanoTime()}.db"
+      val helperFactory = FrameworkSQLiteOpenHelperFactory()
+      val v4Helper =
+        helperFactory.create(
+          SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(
+              object : SupportSQLiteOpenHelper.Callback(4) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                  db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `managed_pdfs` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `displayName` TEXT NOT NULL, `filePath` TEXT NOT NULL, `pageCount` INTEGER NOT NULL, `fileSizeBytes` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL, `modifiedAtMs` INTEGER NOT NULL)"
+                  )
+                  db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `reward_balances` (`id` INTEGER NOT NULL, `batchOcrCredits` INTEGER NOT NULL, `batchConversionCredits` INTEGER NOT NULL, `batchDocumentCredits` INTEGER NOT NULL, `advancedPassExpiresAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+                  )
+                  db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `reward_transactions` (`transactionId` TEXT NOT NULL, `sessionNonce` TEXT NOT NULL, `rewardTypeId` TEXT NOT NULL, `rewardTitle` TEXT NOT NULL, `deltaAmount` INTEGER NOT NULL, `adUnitId` TEXT NOT NULL, `isTestMode` INTEGER NOT NULL, `sdkRewardType` TEXT NOT NULL, `sdkRewardAmount` INTEGER NOT NULL, `verificationStatus` TEXT NOT NULL, `grantedAtEpochMs` INTEGER NOT NULL, `expiresAtEpochMs` INTEGER, PRIMARY KEY(`transactionId`))"
+                  )
+                  db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_reward_transactions_sessionNonce` ON `reward_transactions` (`sessionNonce`)"
+                  )
+                  PocketPdfDatabase.MIGRATION_1_2.migrate(db)
+                  PocketPdfDatabase.MIGRATION_2_3.migrate(db)
+                  PocketPdfDatabase.MIGRATION_3_4.migrate(db)
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) =
+                  Unit
+              }
+            )
+            .build()
+        )
+      v4Helper.writableDatabase.use { db ->
+        db.execSQL(
+          "INSERT INTO reward_balances (id, batchOcrCredits, batchConversionCredits, batchDocumentCredits, advancedPassExpiresAtMs, updatedAtMs) VALUES (1, 12, 8, 5, 0, 1000)"
+        )
+      }
+      v4Helper.close()
+
+      val migratedDb =
+        Room.databaseBuilder(context, PocketPdfDatabase::class.java, dbName)
+          .addMigrations(PocketPdfDatabase.MIGRATION_4_5)
+          .allowMainThreadQueries()
+          .build()
+      try {
+        val balance = migratedDb.rewardDao().getBalance()
+        assertNotNull(balance)
+        assertEquals(25, balance!!.unifiedCredits)
+        assertTrue(balance.welcomeCreditsGranted)
+      } finally {
+        migratedDb.close()
+        context.deleteDatabase(dbName)
+      }
+    }
 
   @Test
   fun `PocketPdfTheme provides LocalPrefersReducedMotion and draws cached Sketch components cleanly`() {

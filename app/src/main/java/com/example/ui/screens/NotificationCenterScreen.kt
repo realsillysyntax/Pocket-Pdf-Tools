@@ -285,12 +285,21 @@ fun NotificationCenterScreen(
                     )
                     Text(
                       text =
-                        "Your In-App Notification Center still saves every conversion, export, OCR & reward update.",
+                        when {
+                          permissionStatus.canRequestRuntimePermission && permissionStatus.shouldShowRationale ->
+                            "Permission was denied earlier. Tap Enable to turn on alerts; your In-App Notification Center keeps everything either way."
+                          permissionStatus.canRequestRuntimePermission ->
+                            "Enable alerts so finished PDF conversions, exports, OCR & updates appear in your shade."
+                          permissionStatus.isPermanentlyDenied ->
+                            "System permission was denied in Android. Open Android Settings anytime to re-enable alerts."
+                          else ->
+                            "Your In-App Notification Center still saves every conversion, export, OCR & reward update."
+                        },
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
-                  if (permissionStatus.requiresRuntimePermission && !permissionStatus.userDeclined) {
+                  if (permissionStatus.canRequestRuntimePermission) {
                     PocketActionButton(
                       onClick = onRequestEnableNotifications,
                       text = "Enable",

@@ -3,47 +3,9 @@
 package androidx.compose.material.icons.automirrored.filled
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.materialIcon
-import androidx.compose.material.icons.materialPath
-import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.material.icons.pocketExtendedIcon
 import androidx.compose.ui.graphics.vector.ImageVector
 
 private var _openInNew: ImageVector? = null
-
 val Icons.AutoMirrored.Filled.OpenInNew: ImageVector
-  get() {
-    _openInNew?.let { return it }
-    val built = materialIcon(name = "AutoMirrored.Filled.OpenInNew", autoMirror = true) {
-      materialPath {
-        moveTo(19.0f, 19.0f)
-        horizontalLineTo(5.0f)
-        verticalLineTo(5.0f)
-        horizontalLineToRelative(7.0f)
-        verticalLineTo(3.0f)
-        horizontalLineTo(5.0f)
-        curveToRelative(-1.11f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
-        verticalLineToRelative(14.0f)
-        curveToRelative(0.0f, 1.1f, 0.89f, 2.0f, 2.0f, 2.0f)
-        horizontalLineToRelative(14.0f)
-        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-        verticalLineToRelative(-7.0f)
-        horizontalLineToRelative(-2.0f)
-        verticalLineToRelative(7.0f)
-        close()
-        moveTo(14.0f, 3.0f)
-        verticalLineToRelative(2.0f)
-        horizontalLineToRelative(3.59f)
-        lineToRelative(-9.83f, 9.83f)
-        lineToRelative(1.41f, 1.41f)
-        lineTo(19.0f, 6.41f)
-        verticalLineTo(10.0f)
-        horizontalLineToRelative(2.0f)
-        verticalLineTo(3.0f)
-        horizontalLineToRelative(-7.0f)
-        close()
-      }
-    }
-    _openInNew = built
-    return built
-  }
-
+  get() = _openInNew ?: pocketExtendedIcon("AutoMirrored.Filled.OpenInNew", "M19,19H5V5h7V3H5c-1.11,0 -2,0.9 -2,2v14c0,1.1 0.89,2 2,2h14c1.1,0 2,-0.9 2,-2v-7h-2v7ZM14,3v2h3.59l-9.83,9.83l1.41,1.41L19,6.41V10h2V3h-7Z", autoMirror = true).also { _openInNew = it }

@@ -41,6 +41,7 @@ object TempCacheCleanup {
     removedCount += deleteStaleChildren(File(cacheDir, "edit_pdf_sessions"), staleCutoff)
     removedCount += deleteStaleChildren(File(cacheDir, "scans"), staleCutoff)
     removedCount += deleteStaleChildren(File(cacheDir, "studio_scans"), staleCutoff)
+    removedCount += deleteStaleChildren(File(cacheDir, "signed_exports"), staleCutoff)
 
     // 2. Orphaned temporary reorganization, OCR export, camera capture & signed preview files directly in cacheDir
     cacheDir.listFiles()?.forEach { file ->

@@ -194,18 +194,15 @@ class UiRedesignVerificationTest {
           )
         } else {
           RewardsCenterScreen(
-            balances = RewardBalances(),
-            dailyQuotas = emptyList(),
+            balances = RewardBalances(totalCredits = 200, welcomeCreditsGranted = true),
             adLoadState = AdLoadState.Idle,
             isOnline = true,
             activeTheme = SketchColorTheme.SUMI_INK,
-            unlockedThemes = emptySet(),
+            unlockedThemes = setOf(SketchColorTheme.SUMI_INK.id),
             activeFont = AppFontStyle.SKETCH_HAND,
-            unlockedFonts = emptySet(),
-            onRequestUnlock = {},
-            onRetryLoadAd = {},
+            onWatchAdForCredits = {},
             onSelectOrUnlockTheme = {},
-            onSelectOrUnlockFont = {},
+            onSelectFont = {},
           )
         }
       }
@@ -220,8 +217,14 @@ class UiRedesignVerificationTest {
 
     showRewards = true
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Current Rewards").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_support_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_wallet_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_wallet_balance_value").assertIsDisplayed()
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_earn_credits_section"))
+    composeTestRule.onNodeWithTag("rc_earn_credits_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertDoesNotExist()
     composeTestRule.onNodeWithTag("rc_history_toggle_button").assertDoesNotExist()
     composeTestRule.onNodeWithText("No reward transactions yet", substring = true).assertDoesNotExist()
   }
@@ -267,6 +270,11 @@ class UiRedesignVerificationTest {
   fun `RewardsCenterScreen theme and font taps immediately update MaterialTheme colorScheme and typography`() {
     val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
     com.example.ui.theme.ThemeFontPrefs.syncFromContext(context)
+    com.example.ui.theme.ThemeFontPrefs.unlockTheme(
+      context,
+      SketchColorTheme.CYANOTYPE_STUDIO,
+      setAsActive = false,
+    )
     com.example.ui.theme.ThemeFontPrefs.setActiveTheme(context, SketchColorTheme.SUMI_INK)
     com.example.ui.theme.ThemeFontPrefs.setActiveFont(context, AppFontStyle.SKETCH_HAND)
 
@@ -276,6 +284,7 @@ class UiRedesignVerificationTest {
 
     composeTestRule.setContent {
       val themeState by com.example.ui.theme.ThemeFontPrefs.activeTheme.collectAsState()
+      val unlockedState by com.example.ui.theme.ThemeFontPrefs.unlockedThemes.collectAsState()
       val fontState by com.example.ui.theme.ThemeFontPrefs.activeFont.collectAsState()
       PocketPdfTheme(
         colorTheme = themeState,
@@ -287,18 +296,15 @@ class UiRedesignVerificationTest {
         observedLabelFamily = androidx.compose.material3.MaterialTheme.typography.labelLarge.fontFamily
 
         RewardsCenterScreen(
-          balances = RewardBalances(),
-          dailyQuotas = emptyList(),
+          balances = RewardBalances(totalCredits = 200, welcomeCreditsGranted = true),
           adLoadState = AdLoadState.Ready,
           isOnline = true,
           activeTheme = themeState,
-          unlockedThemes = setOf(SketchColorTheme.SUMI_INK.id),
+          unlockedThemes = unlockedState,
           activeFont = fontState,
-          unlockedFonts = setOf(AppFontStyle.SKETCH_HAND.id),
-          onRequestUnlock = {},
-          onRetryLoadAd = {},
+          onWatchAdForCredits = {},
           onSelectOrUnlockTheme = { com.example.ui.theme.ThemeFontPrefs.setActiveTheme(context, it) },
-          onSelectOrUnlockFont = { com.example.ui.theme.ThemeFontPrefs.setActiveFont(context, it) },
+          onSelectFont = { com.example.ui.theme.ThemeFontPrefs.setActiveFont(context, it) },
         )
       }
     }
@@ -321,68 +327,64 @@ class UiRedesignVerificationTest {
   }
 
   @Test
-  fun `RewardsCenterScreen dashboard shows current rewards batch progress bars and Watch Ad feedback`() {
-    var requestedReward: com.example.ads.RewardType? = null
+  fun `RewardsCenterScreen shows unified wallet, single Watch Ad button, and feature costs without clutter`() {
+    var watchAdClicks = 0
     var adDisplayState by
       mutableStateOf<com.example.ads.AdDisplayState>(com.example.ads.AdDisplayState.Idle)
 
     composeTestRule.setContent {
       PocketPdfTheme(colorTheme = SketchColorTheme.SUMI_INK, darkTheme = true) {
         RewardsCenterScreen(
-          balances =
-            RewardBalances(
-              batchOcrCredits = 5,
-              batchConversionCredits = 3,
-              batchDocumentCredits = 2,
-              advancedPassExpiresAtMs = System.currentTimeMillis() + 12 * 3_600_000L,
-            ),
-          dailyQuotas = emptyList(),
+          balances = RewardBalances(totalCredits = 200, welcomeCreditsGranted = true),
           adLoadState = AdLoadState.Ready,
           isOnline = true,
           activeTheme = SketchColorTheme.SUMI_INK,
           unlockedThemes = setOf(SketchColorTheme.SUMI_INK.id),
           activeFont = AppFontStyle.SKETCH_HAND,
-          unlockedFonts = setOf(AppFontStyle.SKETCH_HAND.id),
-          onRequestUnlock = { requestedReward = it },
-          onRetryLoadAd = {},
+          onWatchAdForCredits = { watchAdClicks += 1 },
           onSelectOrUnlockTheme = {},
-          onSelectOrUnlockFont = {},
+          onSelectFont = {},
           adDisplayState = adDisplayState,
         )
       }
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Current Rewards").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Ad Ready").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_wallet_section").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Unified Credit Wallet").assertIsDisplayed()
+    composeTestRule.onNodeWithText("200").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Ad Ready").assertDoesNotExist()
+    composeTestRule.onNodeWithText("Ads Ready").assertDoesNotExist()
+    composeTestRule.onNodeWithText("5 / 10 credits").assertDoesNotExist()
 
     composeTestRule
       .onNodeWithTag("rewards_center_screen_list")
-      .performScrollToNode(hasTestTag("rc_batch_progress_${com.example.ads.RewardType.BATCH_OCR.id}"))
+      .performScrollToNode(hasTestTag("rc_earn_credits_watch_ad_button"))
     composeTestRule
-      .onNodeWithTag("rc_batch_progress_${com.example.ads.RewardType.BATCH_OCR.id}")
-      .assertIsDisplayed()
-    composeTestRule.onNodeWithText("5 / 10 credits").assertIsDisplayed()
-
-    composeTestRule
-      .onNodeWithTag("rewards_center_screen_list")
-      .performScrollToNode(hasTestTag("rc_watch_ad_button_${com.example.ads.RewardType.BATCH_OCR.id}"))
-    composeTestRule
-      .onNodeWithTag("rc_watch_ad_button_${com.example.ads.RewardType.BATCH_OCR.id}")
+      .onNodeWithTag("rc_earn_credits_watch_ad_button")
       .assertIsDisplayed()
       .performClick()
-    assertEquals(com.example.ads.RewardType.BATCH_OCR, requestedReward)
+    assertEquals(1, watchAdClicks)
 
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_feature_row_${com.example.ads.CreditFeature.BATCH_OCR.id}"))
+    composeTestRule
+      .onNodeWithTag("rc_feature_row_${com.example.ads.CreditFeature.BATCH_OCR.id}")
+      .assertIsDisplayed()
+
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_earn_credits_section"))
     adDisplayState =
       com.example.ads.AdDisplayState.RewardGranted(
         sessionId = "s-1",
-        rewardType = com.example.ads.RewardType.BATCH_OCR,
+        rewardType = com.example.ads.RewardType.UNIFIED_CREDITS,
         transactionId = "tx-1",
-        message = "Granted!",
+        message = "Added +50 credits!",
       )
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Granted!").assertIsDisplayed()
+    composeTestRule.onNodeWithText("+50 Added").assertIsDisplayed()
   }
 
   @Test
@@ -434,19 +436,30 @@ class UiRedesignVerificationTest {
       "viewer_insert_page_button",
       "viewer_save_as_button",
       "viewer_lock_unlock_button",
+      "viewer_page_subtitle",
+      "viewer_reading_mode_selector",
     ).forEach { tag ->
       composeTestRule.onNodeWithTag(tag).assertDoesNotExist()
     }
 
-    // Clean top bar (Search, Share, More) + 2 primary bottom actions (Mobile View, Edit)
+    // Clean top bar (Reading Mode, Search, Share, More) + compact bottom Edit and Mobile View buttons
+    composeTestRule.onNodeWithTag("viewer_immersive_mode_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_search_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_share_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_more_options_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("viewer_mobile_view_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("viewer_edit_button").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_mobile_view_button").assertIsDisplayed()
 
-    // Tapping Edit opens editor workspace
+    // Tapping bottom Edit button opens the PDF editor
     composeTestRule.onNodeWithTag("viewer_edit_button").performClick()
+    assertEquals(samplePdf, editedDoc)
+    editedDoc = null
+
+    // Edit PDF remains accessible via More Options sheet too
+    composeTestRule.onNodeWithTag("viewer_more_options_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("viewer_more_options_sheet").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("viewer_edit_option").assertIsDisplayed().performClick()
     assertEquals(samplePdf, editedDoc)
 
     // Tapping More Options opens sheet with Download PDF & Print PDF options

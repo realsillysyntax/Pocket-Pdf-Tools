@@ -71,8 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Surface
 import androidx.compose.ui.unit.dp
+import com.example.backup.BackupOperationProgress
+import com.example.backup.CloudAccountState
+import com.example.backup.CloudBackupSettings
 import com.example.data.ManagedPdfEntity
 import com.example.document.DocumentFormat
+import com.example.ui.components.HomeCloudBackupCard
 import com.example.ui.components.PdfDocumentRowCard
 import com.example.ui.components.PocketStatusPill
 import com.example.ui.components.PdfSortOrder
@@ -125,6 +129,13 @@ fun HomeScreen(
   onToggleFavorite: ((ManagedPdfEntity) -> Unit)? = null,
   onConvertToPdf: ((ManagedPdfEntity) -> Unit)? = null,
   onViewUpdateChangelog: ((Int) -> Unit)? = null,
+  cloudAccountState: CloudAccountState = CloudAccountState.SignedOut,
+  cloudBackupSettings: CloudBackupSettings = CloudBackupSettings(),
+  cloudBackupProgress: BackupOperationProgress = BackupOperationProgress.Idle,
+  onOpenCloudBackup: (() -> Unit)? = null,
+  onCloudBackupNow: (() -> Unit)? = null,
+  onCloudBackupRestore: (() -> Unit)? = null,
+  onDismissCloudBackupReminder: (() -> Unit)? = null,
 ) {
   val strings = LocalAppStrings.current
   val reducedMotion = rememberPrefersReducedMotion()
@@ -326,6 +337,24 @@ fun HomeScreen(
               title = strings.bookMaker,
               modifier = Modifier.weight(1f).fillMaxHeight(),
               onClick = { toolController.triggerTool(PdfToolAction.BOOK_MAKER) },
+            )
+          }
+        }
+      }
+
+      // Prominent optional Google Drive Cloud Backup Card
+      if (onOpenCloudBackup != null) {
+        item(key = "home_cloud_backup_card") {
+          SubtleEntranceBox(visible = hasEntered, delayMillis = 45) {
+            HomeCloudBackupCard(
+              accountState = cloudAccountState,
+              settings = cloudBackupSettings,
+              progress = cloudBackupProgress,
+              isOnline = isOnline,
+              onConnectOrManage = onOpenCloudBackup,
+              onBackupNow = onCloudBackupNow ?: onOpenCloudBackup,
+              onRestore = onCloudBackupRestore ?: onOpenCloudBackup,
+              onDismissReminder = onDismissCloudBackupReminder ?: {},
             )
           }
         }

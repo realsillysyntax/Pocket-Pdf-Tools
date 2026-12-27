@@ -1,13 +1,11 @@
 package com.example.document
 
 import android.content.Context
-import android.util.Xml
-import java.io.ByteArrayInputStream
+import com.example.security.OfficeArchiveSecurity
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import org.xmlpull.v1.XmlPullParser
 
@@ -25,23 +23,20 @@ object WordOdfDocumentEngine {
   private fun parseDocx(file: File): ParsedWordDocument {
     var docXml: ByteArray? = null
     var mediaCount = 0
-    ZipInputStream(file.inputStream().buffered()).use { zip ->
-      var entry = zip.nextEntry
-      while (entry != null) {
+    file.inputStream().buffered().use { input ->
+      OfficeArchiveSecurity.scanZipEntries(input) { entry, readBytes ->
         when {
-          entry.name == "word/document.xml" -> docXml = zip.readBytes()
+          entry.name == "word/document.xml" -> docXml = readBytes()
           entry.name.startsWith("word/media/") && !entry.isDirectory -> mediaCount++
         }
-        entry = zip.nextEntry
+        true
       }
     }
     val xml = docXml ?: error("Corrupted .docx archive: missing word/document.xml")
 
     val paragraphs = mutableListOf<WordParagraph>()
     var tableCount = 0
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xml)
 
     var inPara = false
     var inPPr = false
@@ -232,14 +227,13 @@ object WordOdfDocumentEngine {
   private fun parseOdt(file: File): ParsedWordDocument {
     var contentXml: ByteArray? = null
     var mediaCount = 0
-    ZipInputStream(file.inputStream().buffered()).use { zip ->
-      var entry = zip.nextEntry
-      while (entry != null) {
+    file.inputStream().buffered().use { input ->
+      OfficeArchiveSecurity.scanZipEntries(input) { entry, readBytes ->
         when {
-          entry.name == "content.xml" -> contentXml = zip.readBytes()
+          entry.name == "content.xml" -> contentXml = readBytes()
           entry.name.startsWith("Pictures/") && !entry.isDirectory -> mediaCount++
         }
-        entry = zip.nextEntry
+        true
       }
     }
     val xml = contentXml ?: error("Corrupted .odt archive: missing content.xml")
@@ -247,9 +241,7 @@ object WordOdfDocumentEngine {
     val styleMap = mutableMapOf<String, WordStyleMeta>()
     val paragraphs = mutableListOf<WordParagraph>()
     var tableCount = 0
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xml)
 
     var curStyleName: String? = null
     var inTextPara = false
@@ -429,18 +421,12 @@ object WordOdfDocumentEngine {
   ): DocumentSaveResult {
     destinationFile.parentFile?.mkdirs()
     val tmp = File(destinationFile.parentFile, "${destinationFile.name}.tmp")
-    val entries = linkedMapOf<String, ByteArray>()
-    if (sourceFile.exists()) {
-      ZipInputStream(sourceFile.inputStream().buffered()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) {
-            entries[entry.name] = zis.readBytes()
-          }
-          entry = zis.nextEntry
-        }
+    val entries =
+      if (sourceFile.exists()) {
+        sourceFile.inputStream().buffered().use { OfficeArchiveSecurity.readZipEntries(it) }
+      } else {
+        linkedMapOf()
       }
-    }
     val existingXml = entries["word/document.xml"]?.toString(Charsets.UTF_8)
     val sectPr = existingXml?.let { extractSectionProperties(it) }
     entries["word/document.xml"] = buildDocxDocumentXml(doc.paragraphs, sectPr).toByteArray(Charsets.UTF_8)
@@ -463,18 +449,12 @@ object WordOdfDocumentEngine {
   ): DocumentSaveResult {
     destinationFile.parentFile?.mkdirs()
     val tmp = File(destinationFile.parentFile, "${destinationFile.name}.tmp")
-    val entries = linkedMapOf<String, ByteArray>()
-    if (sourceFile.exists()) {
-      ZipInputStream(sourceFile.inputStream().buffered()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) {
-            entries[entry.name] = zis.readBytes()
-          }
-          entry = zis.nextEntry
-        }
+    val entries =
+      if (sourceFile.exists()) {
+        sourceFile.inputStream().buffered().use { OfficeArchiveSecurity.readZipEntries(it) }
+      } else {
+        linkedMapOf()
       }
-    }
     entries["content.xml"] = buildOdtContentXml(doc.paragraphs).toByteArray(Charsets.UTF_8)
 
     ZipOutputStream(FileOutputStream(tmp)).use { zos ->

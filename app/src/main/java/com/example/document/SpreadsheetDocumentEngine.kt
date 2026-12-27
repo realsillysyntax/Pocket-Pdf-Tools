@@ -1,8 +1,7 @@
 package com.example.document
 
 import android.content.Context
-import android.util.Xml
-import java.io.ByteArrayInputStream
+import com.example.security.OfficeArchiveSecurity
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.CRC32
@@ -55,14 +54,8 @@ object SpreadsheetDocumentEngine {
   }
 
   private fun parseXlsx(file: File): ParsedSpreadsheet {
-    val entries = linkedMapOf<String, ByteArray>()
-    ZipInputStream(file.inputStream().buffered()).use { zis ->
-      var entry = zis.nextEntry
-      while (entry != null) {
-        if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-        entry = zis.nextEntry
-      }
-    }
+    val entries =
+      file.inputStream().buffered().use { com.example.security.OfficeArchiveSecurity.readZipEntries(it) }
     val sharedStrings = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
     val relTargets = entries["xl/_rels/workbook.xml.rels"]?.let { parseRelTargets(it) } ?: emptyMap()
     val workbookSheets =
@@ -105,22 +98,20 @@ object SpreadsheetDocumentEngine {
 
   private fun parseOds(file: File): ParsedSpreadsheet {
     var contentXml: ByteArray? = null
-    ZipInputStream(file.inputStream().buffered()).use { zis ->
-      var entry = zis.nextEntry
-      while (entry != null) {
+    file.inputStream().buffered().use { input ->
+      com.example.security.OfficeArchiveSecurity.scanZipEntries(input) { entry, readBytes ->
         if (entry.name == "content.xml") {
-          contentXml = zis.readBytes()
-          break
+          contentXml = readBytes()
+          false
+        } else {
+          true
         }
-        entry = zis.nextEntry
       }
     }
     val xml = contentXml ?: error("Corrupted .ods archive: missing content.xml")
 
     val tabs = mutableListOf<SheetTab>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xml), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xml)
 
     var curSheetName = "Sheet1"
     var inTable = false
@@ -583,16 +574,12 @@ object SpreadsheetDocumentEngine {
     sourceFile: File,
     destinationFile: File,
   ): DocumentSaveResult {
-    val entries = linkedMapOf<String, ByteArray>()
-    if (sourceFile.exists()) {
-      ZipInputStream(sourceFile.inputStream().buffered()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-          entry = zis.nextEntry
-        }
+    val entries =
+      if (sourceFile.exists()) {
+        sourceFile.inputStream().buffered().use { com.example.security.OfficeArchiveSecurity.readZipEntries(it) }
+      } else {
+        linkedMapOf()
       }
-    }
     val relTargets = entries["xl/_rels/workbook.xml.rels"]?.let { parseRelTargets(it) } ?: emptyMap()
     val sheetMappings =
       entries["xl/workbook.xml"]?.let { parseWorkbookSheetList(it, relTargets) }
@@ -627,16 +614,12 @@ object SpreadsheetDocumentEngine {
     sourceFile: File,
     destinationFile: File,
   ): DocumentSaveResult {
-    val entries = linkedMapOf<String, ByteArray>()
-    if (sourceFile.exists()) {
-      ZipInputStream(sourceFile.inputStream().buffered()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-          entry = zis.nextEntry
-        }
+    val entries =
+      if (sourceFile.exists()) {
+        sourceFile.inputStream().buffered().use { com.example.security.OfficeArchiveSecurity.readZipEntries(it) }
+      } else {
+        linkedMapOf()
       }
-    }
     entries["content.xml"] = buildOdsSpreadsheetContentXml(workbook).toByteArray(Charsets.UTF_8)
 
     destinationFile.parentFile?.mkdirs()
@@ -679,9 +662,7 @@ object SpreadsheetDocumentEngine {
 
   private fun parseSharedStrings(xmlBytes: ByteArray): List<String> {
     val result = mutableListOf<String>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
     var inSi = false
     val sb = StringBuilder()
     var event = parser.eventType
@@ -710,9 +691,7 @@ object SpreadsheetDocumentEngine {
 
   private fun parseRelTargets(xmlBytes: ByteArray): Map<String, String> {
     val map = mutableMapOf<String, String>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
     var event = parser.eventType
     while (event != XmlPullParser.END_DOCUMENT) {
       if (event == XmlPullParser.START_TAG && parser.name == "Relationship") {
@@ -730,9 +709,7 @@ object SpreadsheetDocumentEngine {
     relTargets: Map<String, String>,
   ): List<Pair<String, String>> {
     val out = mutableListOf<Pair<String, String>>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
     var event = parser.eventType
     while (event != XmlPullParser.END_DOCUMENT) {
       if (event == XmlPullParser.START_TAG && parser.name == "sheet") {
@@ -754,9 +731,7 @@ object SpreadsheetDocumentEngine {
     val cells = mutableMapOf<Pair<Int, Int>, SheetCell>()
     var maxRow = 0
     var maxCol = 0
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
 
     var curRef: String? = null
     var curType: String? = null

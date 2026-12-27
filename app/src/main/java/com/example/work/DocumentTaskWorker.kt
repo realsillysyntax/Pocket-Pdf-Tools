@@ -1,14 +1,10 @@
 package com.example.work
 
 import android.content.Context
-import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
-import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -24,7 +20,7 @@ import com.example.pdf.PdfRepository
 import java.io.File
 
 /**
- * Reliable background document worker powered by Jetpack WorkManager + dataSync ForegroundInfo.
+ * Reliable background document worker powered by Jetpack WorkManager.
  * Continues processing conversion, compression, and batch stamping even when the user leaves the
  * app, updating real progress notifications and posting actionable completion/error notifications.
  */
@@ -53,13 +49,12 @@ class DocumentTaskWorker(
       when (taskType) {
         TASK_CONVERT_TO_PDF -> {
           val docId = inputData.getLong(KEY_DOC_ID, -1L)
-          val entity =
+          val rawEntity =
             repository.getPdfById(docId)
               ?: return failWithAlert(notifManager, progressNotifId, "Document Conversion", "Document record not found.")
-          val sourceFile = File(entity.filePath)
-          if (!sourceFile.exists()) {
-            return failWithAlert(notifManager, progressNotifId, "Document Conversion", "Source file '${entity.displayName}' is missing.")
-          }
+          val entity =
+            repository.ensureDocumentFileAvailable(rawEntity)
+              ?: return failWithAlert(notifManager, progressNotifId, "Document Conversion", "Source file '${rawEntity.displayName}' is missing or moved.")
 
           promoteForegroundSafe(notifManager, progressNotifId, "Converting to PDF", "Processing ${entity.displayName}…", 20)
           setProgress(workDataOf(KEY_PROGRESS to 25))
@@ -85,9 +80,12 @@ class DocumentTaskWorker(
           val docId = inputData.getLong(KEY_DOC_ID, -1L)
           val qualityName = inputData.getString(KEY_QUALITY) ?: CompressionQuality.MEDIUM.name
           val quality = runCatching { CompressionQuality.valueOf(qualityName) }.getOrDefault(CompressionQuality.MEDIUM)
-          val entity =
+          val rawEntity =
             repository.getPdfById(docId)
               ?: return failWithAlert(notifManager, progressNotifId, "PDF Compression", "PDF record not found.")
+          val entity =
+            repository.ensureDocumentFileAvailable(rawEntity)
+              ?: return failWithAlert(notifManager, progressNotifId, "PDF Compression", "Source file '${rawEntity.displayName}' is missing or moved.")
 
           promoteForegroundSafe(notifManager, progressNotifId, "Compressing PDF", "Optimizing ${entity.displayName}…", 30)
           setProgress(workDataOf(KEY_PROGRESS to 30))
@@ -115,9 +113,12 @@ class DocumentTaskWorker(
         TASK_BATCH_STAMP -> {
           val docIds = inputData.getLongArray(KEY_DOC_IDS)?.toList().orEmpty()
           val stampText = inputData.getString(KEY_STAMP_TEXT)?.ifBlank { "CONFIDENTIAL" } ?: "CONFIDENTIAL"
-          val entities = docIds.mapNotNull { repository.getPdfById(it) }
+          val entities =
+            docIds.mapNotNull { id ->
+              repository.getPdfById(id)?.let { repository.ensureDocumentFileAvailable(it) }
+            }
           if (entities.isEmpty()) {
-            return failWithAlert(notifManager, progressNotifId, "Batch Watermark", "No valid PDFs selected.")
+            return failWithAlert(notifManager, progressNotifId, "Batch Watermark", "No accessible PDFs selected.")
           }
 
           promoteForegroundSafe(notifManager, progressNotifId, "Stamping ${entities.size} PDFs", "Applying '$stampText'…", 15)
@@ -165,21 +166,14 @@ class DocumentTaskWorker(
     }
   }
 
-  private suspend fun promoteForegroundSafe(
+  private fun promoteForegroundSafe(
     notifManager: SmartNotificationManager,
     notifId: Int,
     title: String,
     message: String,
     progress: Int,
   ) {
-    val notification = notifManager.buildProgressNotification(notifId, title, message, progress)
-    val fgInfo =
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        ForegroundInfo(notifId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-      } else {
-        ForegroundInfo(notifId, notification)
-      }
-    runCatching { setForeground(fgInfo) }
+    notifManager.showProgressNotification(notifId, title, message, progress)
   }
 
   private suspend fun failWithAlert(
@@ -260,7 +254,6 @@ object BackgroundDocumentWorkScheduler {
     val req =
       OneTimeWorkRequestBuilder<DocumentTaskWorker>()
         .setInputData(data)
-        .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
         .build()
     runCatching {
       WorkManager.getInstance(context.applicationContext)

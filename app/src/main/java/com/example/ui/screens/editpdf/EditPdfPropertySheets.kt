@@ -199,7 +199,7 @@ fun SelectedLayerInspectorStrip(
           )
           PocketBounceIconButton(
             onClick = {
-              onUpdateLayer(layer.copy(fontSizeSp = (layer.fontSizeSp - 2f).coerceAtLeast(9f)))
+              onUpdateLayer(layer.copy(fontSizeSp = (layer.fontSizeSp - 2f).coerceAtLeast(8f)))
             },
             modifier = Modifier.size(48.dp).testTag("selected_text_size_down"),
           ) {
@@ -212,7 +212,7 @@ fun SelectedLayerInspectorStrip(
           )
           PocketBounceIconButton(
             onClick = {
-              onUpdateLayer(layer.copy(fontSizeSp = (layer.fontSizeSp + 2f).coerceAtMost(44f)))
+              onUpdateLayer(layer.copy(fontSizeSp = (layer.fontSizeSp + 2f).coerceAtMost(72f)))
             },
             modifier = Modifier.size(48.dp).testTag("selected_text_size_up"),
           ) {

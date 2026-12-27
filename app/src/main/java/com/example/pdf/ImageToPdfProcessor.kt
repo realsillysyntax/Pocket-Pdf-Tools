@@ -12,7 +12,9 @@ import android.graphics.Paint
 import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.security.UriBoundaryValidator
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+import java.io.File
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
@@ -535,8 +537,24 @@ object ImageToPdfProcessor {
     return rotateCropRect(displayRect, 360 - norm)
   }
 
-  private fun readExifOrientation(context: Context, uri: Uri): Int =
-    runCatching {
+  private fun validateImageUri(context: Context, uri: Uri) {
+    val appCtx = context.applicationContext
+    UriBoundaryValidator.requireSafeUriOrAllowedInternalSubDir(
+      context = appCtx,
+      uri = uri,
+      allowedInternalDirs =
+        listOf(
+          File(appCtx.filesDir, "image_projects"),
+          File(appCtx.filesDir, "ocr_projects"),
+          File(appCtx.cacheDir, "studio_scans"),
+          File(appCtx.cacheDir, "scans"),
+        ),
+    )
+  }
+
+  private fun readExifOrientation(context: Context, uri: Uri): Int {
+    validateImageUri(context, uri)
+    return runCatching {
       context.contentResolver.openInputStream(uri)?.use { input ->
         ExifInterface(input).getAttributeInt(
           ExifInterface.TAG_ORIENTATION,
@@ -544,6 +562,7 @@ object ImageToPdfProcessor {
         )
       } ?: ExifInterface.ORIENTATION_NORMAL
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+  }
 
   private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     val matrix = Matrix()
@@ -576,6 +595,7 @@ object ImageToPdfProcessor {
     maxDimensionPx: Int,
   ): Bitmap? =
     withContext(Dispatchers.IO) {
+      validateImageUri(context, uri)
       runCatching {
         val exifOrientation = readExifOrientation(context, uri)
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -619,6 +639,7 @@ object ImageToPdfProcessor {
     flattenTransparentOnWhite: Boolean = true,
   ): Bitmap? =
     withContext(Dispatchers.IO) {
+      validateImageUri(context, item.uri)
       val base = decodeSampledBitmap(context, item.uri, maxDimensionPx) ?: return@withContext null
       val edited =
         applyEditsToBitmap(

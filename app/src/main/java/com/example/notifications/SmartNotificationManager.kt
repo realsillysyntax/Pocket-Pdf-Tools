@@ -37,9 +37,24 @@ data class NotificationPermissionStatus(
   val areOsNotificationsEnabled: Boolean,
   val hasShownPrompt: Boolean,
   val userDeclined: Boolean,
+  val systemPermissionRequested: Boolean = false,
+  val shouldShowRationale: Boolean = false,
 ) {
   val canPostSystemNotifications: Boolean
     get() = areOsNotificationsEnabled && (!requiresRuntimePermission || isPostNotificationsGranted)
+
+  val isPermanentlyDenied: Boolean
+    get() =
+      requiresRuntimePermission &&
+        !isPostNotificationsGranted &&
+        systemPermissionRequested &&
+        !shouldShowRationale
+
+  val canRequestRuntimePermission: Boolean
+    get() =
+      requiresRuntimePermission &&
+        !isPostNotificationsGranted &&
+        !isPermanentlyDenied
 }
 
 object NotificationPermissionHelper {
@@ -59,7 +74,7 @@ object NotificationPermissionHelper {
 
   fun areOsNotificationsEnabled(context: Context): Boolean =
     runCatching { NotificationManagerCompat.from(context).areNotificationsEnabled() }
-      .getOrDefault(true)
+      .getOrDefault(false)
 
   fun canPostSystemNotifications(
     context: Context,
@@ -151,7 +166,7 @@ class SmartNotificationManager(
     manager.createNotificationChannels(channels)
   }
 
-  fun permissionStatus(): NotificationPermissionStatus {
+  fun permissionStatus(shouldShowRationale: Boolean = false): NotificationPermissionStatus {
     val sdkInt = sdkIntProvider()
     val requiresRuntime = NotificationPermissionHelper.requiresRuntimePermission(sdkInt)
     val granted = NotificationPermissionHelper.isPostNotificationsGranted(appContext, sdkInt)
@@ -163,6 +178,8 @@ class SmartNotificationManager(
       areOsNotificationsEnabled = osEnabled,
       hasShownPrompt = pref.hasShownPermissionPrompt,
       userDeclined = pref.userDeclinedPermission,
+      systemPermissionRequested = pref.systemPermissionRequested,
+      shouldShowRationale = requiresRuntime && !granted && shouldShowRationale,
     )
   }
 
@@ -293,11 +310,13 @@ class SmartNotificationManager(
         notificationId = -1L,
         destinationType = NotificationDestinationType.FILES,
         actionKind = "progress",
+        context = appContext,
       )
+    val safeProgressReqCode = -((taskId and 0x0FFFFFFF).coerceAtLeast(1))
     val tapPending =
       PendingIntent.getActivity(
         appContext,
-        (taskId * 10).coerceAtLeast(10_000),
+        safeProgressReqCode,
         tapIntent,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
@@ -307,6 +326,7 @@ class SmartNotificationManager(
       .setContentText(message)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setProgress(maxProgress, progress.coerceIn(0, maxProgress), indeterminate)
       .setPriority(NotificationCompat.PRIORITY_LOW)
       .setContentIntent(tapPending)
@@ -334,6 +354,24 @@ class SmartNotificationManager(
     runCatching { NotificationManagerCompat.from(appContext).cancel(taskId) }
   }
 
+  fun buildMarkReadPendingIntent(
+    notificationId: Long,
+    requestCode: Int =
+      (((notificationId % 400_000_000L).toInt()).coerceAtLeast(1) * 5) + 4,
+  ): PendingIntent {
+    val markReadIntent =
+      Intent(appContext, NotificationActionReceiver::class.java).apply {
+        action = NotificationIntentContract.ACTION_MARK_NOTIFICATION_READ
+        putExtra(NotificationIntentContract.EXTRA_NOTIFICATION_DB_ID, notificationId)
+      }
+    return PendingIntent.getBroadcast(
+      appContext,
+      requestCode,
+      markReadIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
   @SuppressLint("MissingPermission")
   private fun postSystemNotification(
     notificationId: Long,
@@ -348,7 +386,8 @@ class SmartNotificationManager(
   ): Boolean {
     return runCatching {
       createNotificationChannels()
-      val baseCode = ((notificationId and 0x0FFFFFFFL).toInt().coerceAtLeast(1)) * 4
+      val safeSlot = ((notificationId % 400_000_000L).toInt()).coerceAtLeast(1)
+      val baseCode = safeSlot * 5
 
       val tapIntent =
         NotificationIntentContract.populateIntent(
@@ -359,6 +398,7 @@ class SmartNotificationManager(
           filePath = filePath,
           mimeType = mimeType,
           actionKind = "tap",
+          context = appContext,
         )
       val tapPendingIntent =
         PendingIntent.getActivity(
@@ -375,6 +415,7 @@ class SmartNotificationManager(
           .setContentText(message)
           .setStyle(NotificationCompat.BigTextStyle().bigText(message))
           .setColor(INDIGO_ACCENT_COLOR_INT)
+          .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
           .setCategory(
             when (category) {
               NotificationCategory.REMINDER -> NotificationCompat.CATEGORY_REMINDER
@@ -394,6 +435,8 @@ class SmartNotificationManager(
           .setOnlyAlertOnce(true)
           .setContentIntent(tapPendingIntent)
 
+      var actionCount = 0
+
       // Distinct Action 1: Open Result / Primary CTA
       if (!actionLabel.isNullOrBlank()) {
         val openActionIntent =
@@ -405,6 +448,7 @@ class SmartNotificationManager(
             filePath = filePath,
             mimeType = mimeType,
             actionKind = "open_result",
+            context = appContext,
           )
         val openPending =
           PendingIntent.getActivity(
@@ -414,6 +458,7 @@ class SmartNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
           )
         builder.addAction(0, actionLabel, openPending)
+        actionCount++
       }
 
       // Distinct Action 2: Share exported/processed file when available via FileProvider
@@ -445,6 +490,7 @@ class SmartNotificationManager(
               PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
           builder.addAction(0, "Share", sharePending)
+          actionCount++
         }
       }
 
@@ -463,6 +509,7 @@ class SmartNotificationManager(
             destinationType = NotificationDestinationType.FILES,
             pdfId = targetPdfId,
             actionKind = "view_location",
+            context = appContext,
           )
         val locationPending =
           PendingIntent.getActivity(
@@ -472,6 +519,12 @@ class SmartNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
           )
         builder.addAction(0, "View Location", locationPending)
+        actionCount++
+      }
+
+      // Background broadcast action to mark read & dismiss without opening UI when slot < 3
+      if (actionCount < 3) {
+        builder.addAction(0, "Mark Read", buildMarkReadPendingIntent(notificationId, baseCode + 4))
       }
 
       val notifIdInt = (notificationId and 0x7FFFFFFFL).toInt().coerceAtLeast(1)

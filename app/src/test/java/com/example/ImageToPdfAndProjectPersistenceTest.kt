@@ -130,7 +130,8 @@ class ImageToPdfAndProjectPersistenceTest {
 
   @Test
   fun `transparent PNG flattens onto pure white background while preserving authentic black artwork`() {
-    val pngFile = saveTransparentPng(File(context.cacheDir, "transparent_logo.png"))
+    val extDir = java.nio.file.Files.createTempDirectory("img_test_png_").toFile()
+    val pngFile = saveTransparentPng(File(extDir, "transparent_logo.png"))
     var exportedPdf: File? = null
     try {
       val item =
@@ -186,14 +187,15 @@ class ImageToPdfAndProjectPersistenceTest {
       }
       outBmp.recycle()
     } finally {
-      pngFile.delete()
+      extDir.deleteRecursively()
       exportedPdf?.delete()
     }
   }
 
   @Test
   fun `EXIF orientation and 90-degree rotation adjust aspect cleanly without shrinking, and zero-margin modes fill exact page bounds`() {
-    val portraitJpg = saveSolidJpeg(File(context.cacheDir, "exif_portrait.jpg"), width = 300, height = 600, Color.BLUE)
+    val extDir = java.nio.file.Files.createTempDirectory("img_test_exif_").toFile()
+    val portraitJpg = saveSolidJpeg(File(extDir, "exif_portrait.jpg"), width = 300, height = 600, Color.BLUE)
     val exif = ExifInterface(portraitJpg.absolutePath)
     exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
     exif.saveAttributes()
@@ -220,7 +222,7 @@ class ImageToPdfAndProjectPersistenceTest {
       rotBmp.recycle()
 
       // Export plain portrait bitmap (no EXIF) with +90 deg rotation + A4 AUTO -> PDF page itself becomes landscape and image spans full width without tiny shrink
-      val plainPortrait = saveSolidJpeg(File(context.cacheDir, "plain_portrait.jpg"), width = 300, height = 600, Color.GREEN)
+      val plainPortrait = saveSolidJpeg(File(extDir, "plain_portrait.jpg"), width = 300, height = 600, Color.GREEN)
       try {
         val rotatedPortraitItem =
           EditablePdfImage(
@@ -294,7 +296,7 @@ class ImageToPdfAndProjectPersistenceTest {
         plainPortrait.delete()
       }
     } finally {
-      portraitJpg.delete()
+      extDir.deleteRecursively()
       pdfAutoOut?.delete()
       pdfZeroMarginOut?.delete()
     }
@@ -303,9 +305,10 @@ class ImageToPdfAndProjectPersistenceTest {
   @Test
   fun `re-editable ImageToPdf project persists crops, filters, order, updates original PDF in-place, and saves copy cleanly`() {
     val db = Room.inMemoryDatabaseBuilder(context, PocketPdfDatabase::class.java).allowMainThreadQueries().build()
-    val img1 = saveSolidJpeg(File(context.cacheDir, "proj_img_1.jpg"), 200, 300, Color.RED)
-    val img2 = saveSolidJpeg(File(context.cacheDir, "proj_img_2.jpg"), 200, 300, Color.GREEN)
-    val img3 = saveSolidJpeg(File(context.cacheDir, "proj_img_3.jpg"), 200, 300, Color.BLUE)
+    val extDir = java.nio.file.Files.createTempDirectory("img_test_proj_").toFile()
+    val img1 = saveSolidJpeg(File(extDir, "proj_img_1.jpg"), 200, 300, Color.RED)
+    val img2 = saveSolidJpeg(File(extDir, "proj_img_2.jpg"), 200, 300, Color.GREEN)
+    val img3 = saveSolidJpeg(File(extDir, "proj_img_3.jpg"), 200, 300, Color.BLUE)
     try {
       val store = ImageToPdfProjectStore(context)
       val repo = PdfRepository(db.managedPdfDao(), pdfEngine, store)
@@ -418,9 +421,7 @@ class ImageToPdfAndProjectPersistenceTest {
       assertTrue(copiedEntity.filePath != updatedEntity.filePath)
       assertEquals(2, copiedEntity.pageCount)
     } finally {
-      img1.delete()
-      img2.delete()
-      img3.delete()
+      extDir.deleteRecursively()
       db.close()
     }
   }

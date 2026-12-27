@@ -16,6 +16,8 @@ import android.provider.OpenableColumns
 import android.util.LruCache
 import com.example.perf.DevicePerformanceTier
 import com.example.perf.PdfBoxInitializer
+import com.example.security.PdfPasswordPolicy
+import com.example.security.UriBoundaryValidator
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
@@ -313,6 +315,7 @@ class PdfEngine(private val context: Context) {
 
   suspend fun importPdfFromUri(uri: Uri): Pair<File, String> =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       val displayName = resolveDisplayName(uri) ?: "Imported_${System.currentTimeMillis()}.pdf"
       val target = uniqueFile(pdfDirectory, ensurePdfExtension(sanitizeName(displayName)))
       try {
@@ -344,6 +347,7 @@ class PdfEngine(private val context: Context) {
 
   suspend fun importAnyDocumentFromUri(uri: Uri): ImportedDocumentResult =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       val resolvedName =
         resolveDisplayName(uri) ?: "Document_${System.currentTimeMillis()}"
       val declaredMime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
@@ -427,6 +431,7 @@ class PdfEngine(private val context: Context) {
 
   suspend fun stageTempPdfFromUri(uri: Uri): File =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       val displayName = resolveDisplayName(uri) ?: "Document_${System.currentTimeMillis()}.pdf"
       val tempDir = File(context.cacheDir, "workspace_stage").apply { if (!exists()) mkdirs() }
       val target = uniqueFile(tempDir, ensurePdfExtension(sanitizeName(displayName)))
@@ -962,11 +967,12 @@ class PdfEngine(private val context: Context) {
           }
           require(doc.numberOfPages > 0) { "No valid images could be decoded." }
 
-          if (settings.passwordEnabled && settings.password.trim().length >= 3) {
-            val cleanPwd = settings.password.trim()
+          if (settings.passwordEnabled) {
+            val cleanPwd = PdfPasswordPolicy.requireValidNewLockPassword(settings.password)
             val ap = AccessPermission()
             val policy = StandardProtectionPolicy(cleanPwd, cleanPwd, ap)
-            policy.encryptionKeyLength = 128
+            policy.isPreferAES = true
+            policy.encryptionKeyLength = 256
             policy.permissions = ap
             doc.protect(policy)
           }
@@ -1094,6 +1100,7 @@ class PdfEngine(private val context: Context) {
     }
 
   private fun decodeDownsampledUriBitmap(uri: Uri, maxDim: Int): Bitmap? {
+    UriBoundaryValidator.requireExternalImportUri(context, uri)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     val origW = bounds.outWidth
@@ -1287,13 +1294,13 @@ class PdfEngine(private val context: Context) {
   suspend fun lockPdfWithPassword(sourceFile: File, password: String): File =
     withContext(Dispatchers.IO) {
       PdfBoxInitializer.ensureInitialized(context)
-      val cleanPwd = password.trim()
-      require(cleanPwd.length >= 3) { "Password must be at least 3 characters." }
+      val cleanPwd = PdfPasswordPolicy.requireValidNewLockPassword(password)
       val target = uniqueFile(pdfDirectory, "${sourceFile.nameWithoutExtension}_locked.pdf")
       PDDocument.load(sourceFile).use { doc ->
         val ap = AccessPermission()
         val policy = StandardProtectionPolicy(cleanPwd, cleanPwd, ap)
-        policy.encryptionKeyLength = 128
+        policy.isPreferAES = true
+        policy.encryptionKeyLength = 256
         policy.permissions = ap
         doc.protect(policy)
         doc.save(target)
@@ -1314,6 +1321,7 @@ class PdfEngine(private val context: Context) {
 
   suspend fun convertDocxToPdf(uri: Uri): File =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       PdfBoxInitializer.ensureInitialized(context)
       val name = (resolveDisplayName(uri) ?: "Document").substringBeforeLast('.')
       val target = uniqueFile(pdfDirectory, ensurePdfExtension(sanitizeName(name)))
@@ -1323,6 +1331,7 @@ class PdfEngine(private val context: Context) {
 
   suspend fun convertPptxToPdf(uri: Uri): File =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       PdfBoxInitializer.ensureInitialized(context)
       val name = (resolveDisplayName(uri) ?: "Presentation").substringBeforeLast('.')
       val target = uniqueFile(pdfDirectory, ensurePdfExtension(sanitizeName(name)))
@@ -1494,6 +1503,7 @@ class PdfEngine(private val context: Context) {
 
   suspend fun extractTextFromImageUri(uri: Uri): String =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       val bitmap =
         context.contentResolver.openInputStream(uri)?.use { input ->
           BitmapFactory.decodeStream(input)
@@ -1644,6 +1654,29 @@ class PdfEngine(private val context: Context) {
 
   suspend fun copyPdfToUri(sourceFile: File, destinationUri: Uri) =
     copyFileToUri(sourceFile, destinationUri)
+
+  suspend fun rehydrateFileFromUriIfAccessible(uri: Uri, targetFile: File): Boolean =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        UriBoundaryValidator.requireExternalImportUri(context, uri)
+        val parent = targetFile.parentFile
+        if (parent != null && !parent.exists()) parent.mkdirs()
+        val tempFile = File(context.cacheDir, "rehydrate_${System.currentTimeMillis()}_${targetFile.name}")
+        try {
+          val copied =
+            context.contentResolver.openInputStream(uri)?.use { input ->
+              FileOutputStream(tempFile).use { output -> input.copyTo(output) }
+            } ?: return@runCatching false
+          if (copied <= 0L || !tempFile.exists() || tempFile.length() == 0L) {
+            return@runCatching false
+          }
+          tempFile.copyTo(targetFile, overwrite = true)
+          true
+        } finally {
+          if (tempFile.exists()) tempFile.delete()
+        }
+      }.getOrDefault(false)
+    }
 
   private fun applyScanEnhancement(src: Bitmap): Bitmap {
     val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)

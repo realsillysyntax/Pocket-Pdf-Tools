@@ -146,7 +146,8 @@ class EditPdfSystemTest {
   @Test
   fun `encrypted PDF detection prompts unlock and succeeds with correct password`(): Unit =
     runBlocking {
-      val encFile = File(context.cacheDir, "test_encrypted.pdf")
+      val externalDir = java.nio.file.Files.createTempDirectory("edit_external_test_").toFile()
+      val encFile = File(externalDir, "test_encrypted.pdf")
       PDDocument().use { doc ->
         doc.addPage(PDPage(PDRectangle.A4))
         val policy = StandardProtectionPolicy("secret123", "secret123", AccessPermission())
@@ -171,7 +172,7 @@ class EditPdfSystemTest {
       assertEquals(1, unlocked.originalPageCount)
 
       editorEngine.cleanupSession(initial.sessionDir)
-      encFile.delete()
+      externalDir.deleteRecursively()
     }
 
   @Test

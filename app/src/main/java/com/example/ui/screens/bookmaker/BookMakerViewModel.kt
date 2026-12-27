@@ -9,6 +9,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.PocketPdfApplication
+import com.example.ads.CreditFeature
+import com.example.ads.CreditReservationResult
+import com.example.ads.DailyAllowanceManager
 import com.example.bookmaker.BookBlock
 import com.example.bookmaker.BookBlockType
 import com.example.bookmaker.BookChapter
@@ -44,6 +47,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -685,6 +689,7 @@ class BookMakerViewModel(
     mode: OcrMode,
     onlyFailedOrPending: Boolean = true,
   ) {
+    if (_ocrProgress.value.isRunning) return
     val project = _activeProject.value ?: return
     val targets =
       project.scannedPages.sortedBy { it.orderIndex }.filter { pg ->
@@ -694,7 +699,8 @@ class BookMakerViewModel(
       _stage.value = BookMakerStage.OCR_REVIEW
       return
     }
-    if (BookOcrAndAiEngine.requiresOnlineMode(language, mode)) {
+    val requiresOnline = BookOcrAndAiEngine.requiresOnlineMode(language, mode)
+    if (requiresOnline) {
       if (!_onlineOcrConsentGranted.value) {
         _statusBanner.value = "Please confirm online OCR consent before uploading page images."
         return
@@ -707,71 +713,179 @@ class BookMakerViewModel(
 
     viewModelScope.launch {
       _ocrProgress.value = BookOcrProgressState(true, 0, targets.size, "Preparing scanned pages...")
+      val allowanceManager = if (requiresOnline) DailyAllowanceManager(appContext) else null
+      val operationId = if (requiresOnline) "bm_ocr_${UUID.randomUUID()}" else null
+      var creditReserved = false
       var successCount = 0
       var failCount = 0
 
-      targets.forEachIndexed { idx, pg ->
-        _ocrProgress.value =
-          BookOcrProgressState(
-            isRunning = true,
-            currentPage = idx + 1,
-            totalPages = targets.size,
-            statusMessage = "Analyzing page ${pg.orderIndex + 1} (${idx + 1}/${targets.size})...",
+      try {
+        if (requiresOnline && allowanceManager != null && operationId != null) {
+          when (
+            val reservation =
+              allowanceManager.reserveForFeature(CreditFeature.BATCH_OCR, operationId)
+          ) {
+            is CreditReservationResult.InsufficientCredits -> {
+              _ocrProgress.value = BookOcrProgressState(isRunning = false)
+              _statusBanner.value =
+                "Not enough credits (${reservation.availableCredits} available, ${reservation.requiredCredits} required). Open Rewards Center to earn free credits."
+              return@launch
+            }
+            is CreditReservationResult.DuplicatePrevented -> {
+              _ocrProgress.value = BookOcrProgressState(isRunning = false)
+              return@launch
+            }
+            is CreditReservationResult.Reserved -> {
+              creditReserved = true
+            }
+          }
+        }
+
+        targets.forEachIndexed { idx, pg ->
+          _ocrProgress.value =
+            BookOcrProgressState(
+              isRunning = true,
+              currentPage = idx + 1,
+              totalPages = targets.size,
+              statusMessage = "Analyzing page ${pg.orderIndex + 1} (${idx + 1}/${targets.size})...",
+            )
+          val outcome =
+            BookOcrAndAiEngine.processSinglePage(
+              page = pg,
+              language = language,
+              mode = mode,
+              isOnline = isOnlineNow(),
+              onlineConsentGranted = _onlineOcrConsentGranted.value,
+            )
+          if (outcome.success) successCount++ else failCount++
+          mutateProject { p ->
+            p.copy(
+              scannedPages = p.scannedPages.map { cur -> if (cur.id == pg.id) outcome.updatedPage else cur }
+            )
+          }
+        }
+
+        if (creditReserved && operationId != null && successCount == 0) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { allowanceManager?.refundForFeature(CreditFeature.BATCH_OCR, operationId) }
+          }
+          creditReserved = false
+        }
+
+        _ocrProgress.value = BookOcrProgressState(isRunning = false)
+        flushSaveNow()
+        if (successCount > 0) {
+          notificationManager?.notifyOcrComplete(
+            title = "Book OCR Complete",
+            summary = "Extracted text from $successCount scanned page(s) in \"${project.title}\".",
+            destination = NotificationDestinationType.TOOLS,
+            dedupSuffix = "book_${project.id}_${successCount}",
           )
+        }
+        _statusBanner.value =
+          if (failCount == 0) {
+            "OCR finished for $successCount page(s). Please review extracted text carefully."
+          } else if (successCount == 0 && requiresOnline) {
+            "Online OCR failed on $failCount page(s). Credits refunded to your wallet."
+          } else {
+            "$successCount succeeded, $failCount failed. Retry failed pages or edit manually in Review Studio."
+          }
+        navigateToStage(BookMakerStage.OCR_REVIEW)
+      } catch (t: Throwable) {
+        if (creditReserved && operationId != null) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { allowanceManager?.refundForFeature(CreditFeature.BATCH_OCR, operationId) }
+          }
+        }
+        _ocrProgress.value = BookOcrProgressState(isRunning = false)
+        _statusBanner.value =
+          if (creditReserved) {
+            "${t.message ?: "Book OCR failed."} Credits refunded to your wallet."
+          } else {
+            t.message ?: "Book OCR failed."
+          }
+      }
+    }
+  }
+
+  fun retrySinglePageOcr(pageId: String, language: OcrLanguage, mode: OcrMode) {
+    if (_ocrProgress.value.isRunning) return
+    val project = _activeProject.value ?: return
+    val target = project.scannedPages.firstOrNull { it.id == pageId } ?: return
+    val requiresOnline = BookOcrAndAiEngine.requiresOnlineMode(language, mode)
+    if (requiresOnline) {
+      if (!_onlineOcrConsentGranted.value) {
+        _statusBanner.value = "Please confirm online OCR consent before uploading page images."
+        return
+      }
+      if (!isOnlineNow()) {
+        _statusBanner.value = "Internet required for ${language.name} OCR & AI layout detection."
+        return
+      }
+    }
+
+    viewModelScope.launch {
+      _ocrProgress.value = BookOcrProgressState(true, 1, 1, "Retrying page ${target.orderIndex + 1}...")
+      val allowanceManager = if (requiresOnline) DailyAllowanceManager(appContext) else null
+      val operationId = if (requiresOnline) "bm_retry_${UUID.randomUUID()}" else null
+      var creditReserved = false
+
+      try {
+        if (requiresOnline && allowanceManager != null && operationId != null) {
+          when (
+            val reservation =
+              allowanceManager.reserveForFeature(CreditFeature.ONLINE_OCR, operationId)
+          ) {
+            is CreditReservationResult.InsufficientCredits -> {
+              _ocrProgress.value = BookOcrProgressState()
+              _statusBanner.value =
+                "Not enough credits (${reservation.availableCredits} available, ${reservation.requiredCredits} required). Open Rewards Center to earn free credits."
+              return@launch
+            }
+            is CreditReservationResult.DuplicatePrevented -> {
+              _ocrProgress.value = BookOcrProgressState()
+              return@launch
+            }
+            is CreditReservationResult.Reserved -> {
+              creditReserved = true
+            }
+          }
+        }
+
         val outcome =
           BookOcrAndAiEngine.processSinglePage(
-            page = pg,
+            page = target,
             language = language,
             mode = mode,
             isOnline = isOnlineNow(),
             onlineConsentGranted = _onlineOcrConsentGranted.value,
           )
-        if (outcome.success) successCount++ else failCount++
         mutateProject { p ->
-          p.copy(
-            scannedPages = p.scannedPages.map { cur -> if (cur.id == pg.id) outcome.updatedPage else cur }
-          )
+          p.copy(scannedPages = p.scannedPages.map { if (it.id == pageId) outcome.updatedPage else it })
         }
-      }
-
-      _ocrProgress.value = BookOcrProgressState(isRunning = false)
-      flushSaveNow()
-      if (successCount > 0) {
-        notificationManager?.notifyOcrComplete(
-          title = "Book OCR Complete",
-          summary = "Extracted text from $successCount scanned page(s) in \"${project.title}\".",
-          destination = NotificationDestinationType.TOOLS,
-          dedupSuffix = "book_${project.id}_${successCount}",
-        )
-      }
-      _statusBanner.value =
-        if (failCount == 0) {
-          "OCR finished for $successCount page(s). Please review extracted text carefully."
-        } else {
-          "$successCount succeeded, $failCount failed. Retry failed pages or edit manually in Review Studio."
+        if (creditReserved && !outcome.success && operationId != null) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { allowanceManager?.refundForFeature(CreditFeature.ONLINE_OCR, operationId) }
+          }
+          _statusBanner.value =
+            (outcome.updatedPage.errorMessage ?: "Page OCR failed.") + " Credits refunded to your wallet."
         }
-      navigateToStage(BookMakerStage.OCR_REVIEW)
-    }
-  }
-
-  fun retrySinglePageOcr(pageId: String, language: OcrLanguage, mode: OcrMode) {
-    val project = _activeProject.value ?: return
-    val target = project.scannedPages.firstOrNull { it.id == pageId } ?: return
-    viewModelScope.launch {
-      _ocrProgress.value = BookOcrProgressState(true, 1, 1, "Retrying page ${target.orderIndex + 1}...")
-      val outcome =
-        BookOcrAndAiEngine.processSinglePage(
-          page = target,
-          language = language,
-          mode = mode,
-          isOnline = isOnlineNow(),
-          onlineConsentGranted = _onlineOcrConsentGranted.value,
-        )
-      mutateProject { p ->
-        p.copy(scannedPages = p.scannedPages.map { if (it.id == pageId) outcome.updatedPage else it })
+        _ocrProgress.value = BookOcrProgressState()
+        flushSaveNow()
+      } catch (t: Throwable) {
+        if (creditReserved && operationId != null) {
+          withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { allowanceManager?.refundForFeature(CreditFeature.ONLINE_OCR, operationId) }
+          }
+        }
+        _ocrProgress.value = BookOcrProgressState()
+        _statusBanner.value =
+          if (creditReserved) {
+            "${t.message ?: "Page OCR failed."} Credits refunded to your wallet."
+          } else {
+            t.message ?: "Page OCR failed."
+          }
       }
-      _ocrProgress.value = BookOcrProgressState()
-      flushSaveNow()
     }
   }
 

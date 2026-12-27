@@ -14,6 +14,7 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.app.ActivityCompat
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -113,15 +114,21 @@ import com.example.notifications.NotificationIntentContract
 import com.example.notifications.NotificationPermissionHelper
 import com.example.ui.PocketPdfViewModel
 import com.example.ui.ViewerLaunchMode
+import com.example.engagement.ActiveEngagementDialog
+import com.example.engagement.DefaultPdfHandlerHelper
 import com.example.ui.components.AdDisplayResultDialog
+import com.example.ui.components.DefaultPdfReaderInvitationDialog
 import com.example.ui.components.LoadingScreen
 import com.example.ui.components.MinimalProcessingOverlay
 import com.example.ui.components.NotificationPermissionExplanationDialog
 import com.example.ui.components.NotificationSettingsDialog
+import com.example.ui.components.PlayStoreReviewFallbackDialog
 import com.example.ui.components.PrivacyDisclosureDialog
 import com.example.ui.components.RewardUnlockConfirmationDialog
 import com.example.ui.components.SettingsAndLanguageDialog
+import com.example.ui.components.SmartReviewInvitationDialog
 import com.example.ui.components.StorageAccessPermissionDialog
+import com.example.ui.components.SupportWelcomeBackDialog
 import com.example.ui.components.ToolResultDialog
 import com.example.ui.components.rememberToolLauncherController
 import com.example.pdf.PdfPrintHelper
@@ -144,6 +151,8 @@ import com.example.ui.screens.ThemeStudioScreen
 import com.example.ui.screens.ToolWorkspaceScreen
 import com.example.ui.screens.ToolsScreen
 import com.example.ui.screens.WhatsNewChangelogScreen
+import com.example.ui.screens.about.AboutCreditsPageType
+import com.example.ui.screens.about.AboutCreditsScreen
 import com.example.ui.screens.bookmaker.BookMakerStudioFlow
 import com.example.ui.screens.document.UniversalDocumentViewerScreen
 import com.example.ui.screens.editpdf.EditPdfViewModel
@@ -161,10 +170,6 @@ import com.example.ui.theme.buildSketchRectPath
 import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.pocketThemedBackground
 import com.example.ui.theme.rememberPrefersReducedMotion
-import com.google.android.ump.ConsentInformation
-import com.google.android.ump.ConsentRequestParameters
-import com.google.android.ump.UserMessagingPlatform
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -197,6 +202,10 @@ data class AiSmartSignatureRoute(
 data class PdfViewerRoute(
   val pdfId: Long,
   val launchMode: String = ViewerLaunchMode.VIEW.name,
+  val initialPageIndex: Int = 0,
+  val initialScrollOffset: Int = 0,
+  val initialReadingMode: String? = null,
+  val initialIsMobileView: Boolean = false,
 )
 
 @Serializable
@@ -208,6 +217,11 @@ data class UniversalDocRoute(
 data class EditPdfRoute(
   val sourceUriString: String? = null,
   val managedPdfId: Long? = null,
+  val initialPageIndex: Int = 0,
+  val hasExplicitInitialPage: Boolean = false,
+  val returnViewerScrollOffset: Int = 0,
+  val returnViewerReadingMode: String? = null,
+  val returnViewerIsMobileView: Boolean = false,
 )
 
 @Serializable data object BookMakerRoute
@@ -221,17 +235,23 @@ data class WhatsNewRoute(
   val targetVersionCode: Int? = null,
 )
 
+@Serializable
+data class AboutCreditsRoute(
+  val pageType: String = AboutCreditsPageType.ABOUT.name,
+)
+
+@Serializable data object AccountCloudBackupRoute
+
 class MainActivity : ComponentActivity() {
   private val viewModel: PocketPdfViewModel by viewModels {
     PocketPdfViewModel.Factory(application as PocketPdfApplication)
   }
 
-  private lateinit var consentInformation: ConsentInformation
-  private val isMobileAdsInitializeCalled = AtomicBoolean(false)
   private lateinit var playUpdateManager: PlayInAppUpdateManager
   private lateinit var inAppUpdateLauncher: ActivityResultLauncher<IntentSenderRequest>
   private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
   private lateinit var storageTreePermissionLauncher: ActivityResultLauncher<Uri?>
+  private lateinit var defaultPdfSelectionLauncher: ActivityResultLauncher<Intent>
   private val _pendingNotificationDeepLink = MutableStateFlow<NotificationDeepLink?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -247,12 +267,24 @@ class MainActivity : ComponentActivity() {
       }
     notificationPermissionLauncher =
       registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        viewModel.onSystemNotificationPermissionResult(granted)
+        viewModel.onSystemNotificationPermissionResult(
+          granted = granted,
+          shouldShowRationale = shouldShowNotificationPermissionRationale(),
+        )
       }
     storageTreePermissionLauncher =
       registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
         viewModel.onStorageTreePermissionResult(treeUri)
       }
+    defaultPdfSelectionLauncher =
+      registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.onDefaultPdfSelectionFlowReturned()
+      }
+
+    viewModel.onHostCreated(
+      isInitialCreation = (savedInstanceState == null),
+      hasIncomingExternalDocument = hasExternalDocumentIntent(intent),
+    )
 
     lifecycle.addObserver(app.rewardedAdManager)
 
@@ -260,7 +292,7 @@ class MainActivity : ComponentActivity() {
     // frame is posted so initial composition / startup never contends with network or Binder work.
     window.decorView.post {
       if (!isFinishing && !isDestroyed) {
-        initializeUmpConsentAndAds(app)
+        viewModel.initializeConsentAndAds(this)
         playUpdateManager.checkForUpdates(activityResultLauncher = inAppUpdateLauncher)
       }
     }
@@ -328,6 +360,7 @@ class MainActivity : ComponentActivity() {
               onConsumePendingDeepLink = { _pendingNotificationDeepLink.value = null },
               onRequestSystemNotificationPermission = ::requestSystemPostNotificationsPermission,
               onRequestSystemStorageAccess = ::requestSystemStorageAccessPermission,
+              onRequestDefaultPdfReader = ::launchDefaultPdfReaderSelection,
             )
           }
         }
@@ -340,6 +373,7 @@ class MainActivity : ComponentActivity() {
     if (::playUpdateManager.isInitialized && ::inAppUpdateLauncher.isInitialized) {
       playUpdateManager.resumeInProgressIfNeeded(inAppUpdateLauncher)
     }
+    viewModel.onHostResumed(shouldShowRationale = shouldShowNotificationPermissionRationale())
   }
 
   override fun onDestroy() {
@@ -357,24 +391,37 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleNotificationDeepLinkIntent(intent: Intent?) {
-    val parsed = NotificationIntentContract.parseIntent(intent) ?: return
+    val parsed = NotificationIntentContract.parseIntent(intent, this) ?: return
     _pendingNotificationDeepLink.value = parsed
     NotificationIntentContract.clearExtras(intent)
   }
 
+  private fun shouldShowNotificationPermissionRationale(): Boolean =
+    NotificationPermissionHelper.requiresRuntimePermission() &&
+      ActivityCompat.shouldShowRequestPermissionRationale(
+        this,
+        Manifest.permission.POST_NOTIFICATIONS,
+      )
+
   private fun requestSystemPostNotificationsPermission() {
-    if (NotificationPermissionHelper.canPostSystemNotifications(this)) {
+    val shouldShowRationale = shouldShowNotificationPermissionRationale()
+    val status = viewModel.refreshNotificationPermissionStatus(shouldShowRationale)
+    if (status.canPostSystemNotifications) {
       // Already granted — preserve existing grant without re-prompting.
       viewModel.dismissNotificationPermissionPrompt(userDeclined = false)
+      viewModel.onHostResumed(shouldShowRationale)
       return
     }
-    if (NotificationPermissionHelper.requiresRuntimePermission()) {
-      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-    } else {
-      viewModel.onSystemNotificationPermissionResult(
-        NotificationPermissionHelper.areOsNotificationsEnabled(this)
-      )
+    if (!status.requiresRuntimePermission) {
+      // Android 12 and older do not use the runtime POST_NOTIFICATIONS permission.
+      return
     }
+    if (status.isPermanentlyDenied) {
+      // System dialog can no longer be shown; UI reflects disabled state with Open Settings button
+      // without repeatedly launching dialogs or automatically opening Android Settings.
+      return
+    }
+    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
 
   private fun requestSystemStorageAccessPermission() {
@@ -386,11 +433,42 @@ class MainActivity : ComponentActivity() {
     storageTreePermissionLauncher.launch(null)
   }
 
+  private fun launchDefaultPdfReaderSelection(fromInvitationDialog: Boolean) {
+    val selectionIntent =
+      viewModel.requestDefaultPdfSelectionIntent(fromInvitationDialog = fromInvitationDialog)
+        ?: return
+    runCatching {
+      defaultPdfSelectionLauncher.launch(selectionIntent)
+    }.onFailure {
+      viewModel.onDefaultPdfSelectionFlowReturned()
+    }
+  }
+
+  private fun hasExternalDocumentIntent(intent: Intent?): Boolean {
+    if (intent == null) return false
+    val action = intent.action ?: return false
+    if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
+      return false
+    }
+    val dataUri = intent.data
+    if (DefaultPdfHandlerHelper.isInternalDefaultCheckUri(dataUri, packageName, intent)) {
+      return false
+    }
+    return dataUri != null ||
+      IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) != null ||
+      !IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).isNullOrEmpty()
+  }
+
   private fun handleIncomingPdfIntent(intent: Intent?) {
     if (intent == null) return
+    val dataUri = intent.data
+    if (DefaultPdfHandlerHelper.isInternalDefaultCheckUri(dataUri, packageName, intent)) {
+      viewModel.onDefaultPdfSelectionFlowReturned()
+      return
+    }
     val uris: List<Uri> =
       when (intent.action) {
-        Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+        Intent.ACTION_VIEW -> listOfNotNull(dataUri)
         Intent.ACTION_SEND ->
           listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
         Intent.ACTION_SEND_MULTIPLE ->
@@ -400,76 +478,19 @@ class MainActivity : ComponentActivity() {
         else -> emptyList()
       }
     if (uris.isNotEmpty()) {
-      viewModel.openExternalDocumentUris(uris)
-    }
-  }
-
-  private fun initializeUmpConsentAndAds(app: PocketPdfApplication) {
-    consentInformation = UserMessagingPlatform.getConsentInformation(this)
-
-    val params =
-      ConsentRequestParameters.Builder()
-        .setTagForUnderAgeOfConsent(false)
-        .build()
-
-    consentInformation.requestConsentInfoUpdate(
-      this,
-      params,
-      {
-        UserMessagingPlatform.loadAndShowConsentFormIfRequired(this) { loadAndShowError ->
-          if (loadAndShowError != null) {
-            Log.w(
-              TAG,
-              "UMP consent form error (${loadAndShowError.errorCode}): ${loadAndShowError.message}",
-            )
-          }
-          val decision =
-            app.consentManager.syncConsentFormResult(
-              consentInfo = consentInformation,
-              formErrorMessage = loadAndShowError?.message,
-            )
-          if (decision.canRequestAds) {
-            initializeMobileAdsSdkOnce(
-              app = app,
-              useNonPersonalizedOnly = decision.useNonPersonalizedOnly,
-            )
-          }
+      val safeUris =
+        uris.filterNot { uri ->
+          com.example.security.UriBoundaryValidator.isPrivateInternalFileUri(this, uri) ||
+            com.example.security.UriBoundaryValidator.isOwnFileProviderUri(this, uri)
         }
-      },
-      { requestConsentError ->
-        Log.w(
-          TAG,
-          "UMP consent update failed (${requestConsentError.errorCode}): ${requestConsentError.message}",
-        )
-        val decision =
-          app.consentManager.syncConsentInfoFailure(
-            consentInfo = consentInformation,
-            errorMessage = requestConsentError.message,
-          )
-        if (decision.canRequestAds) {
-          initializeMobileAdsSdkOnce(
-            app = app,
-            useNonPersonalizedOnly = decision.useNonPersonalizedOnly,
-          )
-        }
-      },
-    )
-
-    if (consentInformation.canRequestAds()) {
-      app.consentManager.syncConsentFormResult(consentInfo = consentInformation)
-      initializeMobileAdsSdkOnce(app = app, useNonPersonalizedOnly = false)
+      if (safeUris.isNotEmpty()) {
+        viewModel.openExternalDocumentUris(safeUris)
+      } else {
+        // Every supplied URI targeted internal app storage or non-exported FileProvider; invoke
+        // external rejection path cleanly so no private bytes are read.
+        viewModel.rejectBlockedExternalImport()
+      }
     }
-  }
-
-  private fun initializeMobileAdsSdkOnce(
-    app: PocketPdfApplication,
-    useNonPersonalizedOnly: Boolean,
-  ) {
-    if (isMobileAdsInitializeCalled.getAndSet(true)) return
-    app.rewardedAdManager.initializeAndLoadIfAllowed(
-      canRequestAds = true,
-      useNonPersonalizedOnly = useNonPersonalizedOnly,
-    )
   }
 
   companion object {
@@ -489,6 +510,7 @@ private fun PocketPdfRootApp(
   onConsumePendingDeepLink: () -> Unit,
   onRequestSystemNotificationPermission: () -> Unit,
   onRequestSystemStorageAccess: () -> Unit,
+  onRequestDefaultPdfReader: (Boolean) -> Unit,
 ) {
   val strings = LocalAppStrings.current
   val navController = rememberNavController()
@@ -516,20 +538,24 @@ private fun PocketPdfRootApp(
   val storageAccessStatus by viewModel.storageAccessStatus.collectAsStateWithLifecycle()
   val pendingNotificationDeepLink by
     pendingNotificationDeepLinkFlow.collectAsStateWithLifecycle()
+  val preferredReadingMode by viewModel.pdfReadingMode.collectAsStateWithLifecycle()
+  val hasChosenReadingMode by viewModel.hasChosenReadingMode.collectAsStateWithLifecycle()
 
   var showSettingsDialog by remember { mutableStateOf(false) }
   var showNotificationSettingsDialog by remember { mutableStateOf(false) }
-  var notificationPermissionStatus by remember {
-    mutableStateOf(viewModel.getNotificationPermissionStatus())
-  }
+  val notificationPermissionStatus by
+    viewModel.notificationPermissionStatus.collectAsStateWithLifecycle()
 
-  DisposableEffect(lifecycleOwner, showNotificationPermissionPrompt, notificationSettings) {
-    notificationPermissionStatus = viewModel.getNotificationPermissionStatus()
-    viewModel.refreshStorageAccessStatus()
+  DisposableEffect(lifecycleOwner, activity) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
-        notificationPermissionStatus = viewModel.getNotificationPermissionStatus()
-        viewModel.refreshStorageAccessStatus()
+        val rationale =
+          NotificationPermissionHelper.requiresRuntimePermission() &&
+            ActivityCompat.shouldShowRequestPermissionRationale(
+              activity,
+              Manifest.permission.POST_NOTIFICATIONS,
+            )
+        viewModel.onHostResumed(shouldShowRationale = rationale)
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
@@ -639,6 +665,14 @@ private fun PocketPdfRootApp(
     } else {
       navController.navigate(PdfViewerRoute(nav.pdfId, nav.mode.name)) { launchSingleTop = true }
     }
+  }
+
+  var wasOnlineForConsent by remember { mutableStateOf(isOnline) }
+  LaunchedEffect(isOnline) {
+    if (!wasOnlineForConsent && isOnline && !viewModel.consentState.value.canRequestAds) {
+      viewModel.initializeConsentAndAds(activity)
+    }
+    wasOnlineForConsent = isOnline
   }
 
   // Voluntary rewarded ads only: never trigger automatic or forced post-task ads.
@@ -808,6 +842,11 @@ private fun PocketPdfRootApp(
             ) {
               composable<HomeRoute> {
                 val inAppUpdateState by playUpdateManager.uiState.collectAsStateWithLifecycle()
+                val cloudCoordinator =
+                  (activity.application as PocketPdfApplication).cloudBackupCoordinator
+                val homeCloudAccount by cloudCoordinator.accountState.collectAsStateWithLifecycle()
+                val homeCloudSettings by cloudCoordinator.settings.collectAsStateWithLifecycle()
+                val homeCloudProgress by cloudCoordinator.progress.collectAsStateWithLifecycle()
                 HomeScreen(
                   pdfs = pdfs,
                   isOnline = isOnline,
@@ -824,7 +863,16 @@ private fun PocketPdfRootApp(
                       }
                     }
                   },
-                  onOpenSettings = { showSettingsDialog = true },
+                  onOpenSettings = {
+                    val rationale =
+                      NotificationPermissionHelper.requiresRuntimePermission() &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                          activity,
+                          Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                    viewModel.refreshNotificationPermissionStatus(rationale)
+                    showSettingsDialog = true
+                  },
                   onOpenRewards = {
                     navController.navigate(RewardCenterRoute) { launchSingleTop = true }
                   },
@@ -843,6 +891,13 @@ private fun PocketPdfRootApp(
                   onDeletePdf = viewModel::deletePdf,
                   unreadNotificationCount = unreadNotificationCount,
                   onOpenNotifications = {
+                    val rationale =
+                      NotificationPermissionHelper.requiresRuntimePermission() &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                          activity,
+                          Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                    viewModel.refreshNotificationPermissionStatus(rationale)
                     navController.navigate(NotificationCenterRoute) { launchSingleTop = true }
                   },
                   onToggleFavorite = viewModel::toggleFavorite,
@@ -851,6 +906,21 @@ private fun PocketPdfRootApp(
                     navController.navigate(WhatsNewRoute(targetVersionCode = ver)) {
                       launchSingleTop = true
                     }
+                  },
+                  cloudAccountState = homeCloudAccount,
+                  cloudBackupSettings = homeCloudSettings,
+                  cloudBackupProgress = homeCloudProgress,
+                  onOpenCloudBackup = {
+                    navController.navigate(AccountCloudBackupRoute) { launchSingleTop = true }
+                  },
+                  onCloudBackupNow = {
+                    navController.navigate(AccountCloudBackupRoute) { launchSingleTop = true }
+                  },
+                  onCloudBackupRestore = {
+                    navController.navigate(AccountCloudBackupRoute) { launchSingleTop = true }
+                  },
+                  onDismissCloudBackupReminder = {
+                    cloudCoordinator.preferencesStore.setHomeCardDismissed(true)
                   },
                 )
               }
@@ -871,12 +941,28 @@ private fun PocketPdfRootApp(
                       }
                     }
                   },
-                  onOpenSettings = { showSettingsDialog = true },
+                  onOpenSettings = {
+                    val rationale =
+                      NotificationPermissionHelper.requiresRuntimePermission() &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                          activity,
+                          Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                    viewModel.refreshNotificationPermissionStatus(rationale)
+                    showSettingsDialog = true
+                  },
                   onMergeSelected = viewModel::mergePdfs,
                   onDeleteSelected = viewModel::deleteSelectedPdfs,
                   onDeletePdf = viewModel::deletePdf,
                   unreadNotificationCount = unreadNotificationCount,
                   onOpenNotifications = {
+                    val rationale =
+                      NotificationPermissionHelper.requiresRuntimePermission() &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                          activity,
+                          Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                    viewModel.refreshNotificationPermissionStatus(rationale)
                     navController.navigate(NotificationCenterRoute) { launchSingleTop = true }
                   },
                   storageAccessStatus = storageAccessStatus,
@@ -906,8 +992,17 @@ private fun PocketPdfRootApp(
                   onMarkAllAsRead = viewModel::markAllNotificationsRead,
                   onDeleteNotification = viewModel::deleteNotification,
                   onClearAll = viewModel::clearAllNotifications,
-                  onOpenNotificationSettings = { showNotificationSettingsDialog = true },
-                  onRequestEnableNotifications = viewModel::requestNotificationPermissionPromptManually,
+                  onOpenNotificationSettings = {
+                    val rationale =
+                      NotificationPermissionHelper.requiresRuntimePermission() &&
+                        ActivityCompat.shouldShowRequestPermissionRationale(
+                          activity,
+                          Manifest.permission.POST_NOTIFICATIONS,
+                        )
+                    viewModel.refreshNotificationPermissionStatus(rationale)
+                    showNotificationSettingsDialog = true
+                  },
+                  onRequestEnableNotifications = onRequestSystemNotificationPermission,
                   onOpenAndroidNotificationSettings = viewModel::openAndroidNotificationSettings,
                 )
               }
@@ -944,6 +1039,12 @@ private fun PocketPdfRootApp(
                 val launchMode =
                   runCatching { ViewerLaunchMode.valueOf(route.launchMode) }
                     .getOrDefault(ViewerLaunchMode.VIEW)
+                val initialReadingMode =
+                  route.initialReadingMode
+                    ?.let { raw ->
+                      runCatching { com.example.pdf.PdfViewerReadingMode.valueOf(raw) }.getOrNull()
+                    }
+                    ?: preferredReadingMode
                 var linkedImageProject by remember(pdf?.id, pdf?.filePath) {
                   mutableStateOf<com.example.pdf.ImageProjectRecord?>(null)
                 }
@@ -954,15 +1055,39 @@ private fun PocketPdfRootApp(
                   pdf = pdf,
                   renderVersion = pdf?.modifiedAtMs ?: 0L,
                   initialMode = launchMode,
+                  initialReadingMode = initialReadingMode,
+                  syncedReadingMode = preferredReadingMode,
+                  requiresFirstTimeReadingModeSelection = !hasChosenReadingMode && route.initialReadingMode == null,
+                  initialPageIndex = route.initialPageIndex,
+                  initialScrollOffset = route.initialScrollOffset,
+                  initialIsMobileView = route.initialIsMobileView,
                   hasLinkedImageProject = linkedImageProject != null,
-                  onBack = { navController.popBackStack() },
+                  onBack = {
+                    navController.popBackStack()
+                    viewModel.onMeaningfulTaskCompleted()
+                  },
+                  onReadingModeChanged = viewModel::setPdfReadingMode,
                   onRenderPage = { doc, pageIdx -> viewModel.renderPage(doc, pageIdx) },
                   onCheckEncrypted = viewModel::isPdfEncrypted,
+                  onEnsurePdfReadable = viewModel::ensurePdfReadable,
                   onPrintPdf = { doc -> viewModel.printPdf(activity, doc) },
                   onExportPdf = viewModel::exportPdfToUri,
                   onOpenEditor = { doc ->
                     navController.navigate(
                       EditPdfRoute(sourceUriString = null, managedPdfId = doc.id)
+                    ) { launchSingleTop = true }
+                  },
+                  onOpenEditorWithPosition = { doc, pageIdx, scrollOff, rMode, mobileView ->
+                    navController.navigate(
+                      EditPdfRoute(
+                        sourceUriString = null,
+                        managedPdfId = doc.id,
+                        initialPageIndex = pageIdx,
+                        hasExplicitInitialPage = true,
+                        returnViewerScrollOffset = scrollOff,
+                        returnViewerReadingMode = rMode.name,
+                        returnViewerIsMobileView = mobileView,
+                      )
                     ) { launchSingleTop = true }
                   },
                   onReeditImageProject = { _ ->
@@ -1006,7 +1131,10 @@ private fun PocketPdfRootApp(
                 val doc = pdfs.firstOrNull { it.id == route.docId }
                 UniversalDocumentViewerScreen(
                   document = doc,
-                  onBack = { navController.popBackStack() },
+                  onBack = {
+                    navController.popBackStack()
+                    viewModel.onMeaningfulTaskCompleted()
+                  },
                   onMarkOpened = viewModel::markDocumentOpened,
                   onDocumentSaved = viewModel::refreshDocumentStats,
                   onConvertToPdf = { target -> viewModel.convertDocumentToPdf(target, backgroundIfLarge = true) },
@@ -1026,7 +1154,7 @@ private fun PocketPdfRootApp(
                     isOnline = isOnline,
                     onRenderPage = { doc, pageIdx -> viewModel.renderPage(doc, pageIdx) },
                     onImportSignedPdfCopy = { file ->
-                      viewModel.openExternalPdfUri(Uri.fromFile(file))
+                      viewModel.importInternalSignedPdf(file)
                     },
                     onPrintPdf = { file ->
                       PdfPrintHelper.printPdf(activity, file, file.name)
@@ -1148,11 +1276,29 @@ private fun PocketPdfRootApp(
                   sourceUriString = route.sourceUriString,
                   managedPdfId = route.managedPdfId,
                   isOnline = isOnline,
+                  initialPageIndex = route.initialPageIndex,
+                  hasExplicitInitialPage = route.hasExplicitInitialPage,
                   onSavedToLibrary = { saved ->
+                    val returningToSameViewer =
+                      route.hasExplicitInitialPage &&
+                        saved.id == route.managedPdfId &&
+                        navController.previousBackStackEntry?.destination?.hasRoute<PdfViewerRoute>() == true
                     navController.popBackStack()
-                    navController.navigate(PdfViewerRoute(saved.id, ViewerLaunchMode.VIEW.name)) {
-                      launchSingleTop = true
+                    if (!returningToSameViewer) {
+                      navController.navigate(
+                        PdfViewerRoute(
+                          pdfId = saved.id,
+                          launchMode = ViewerLaunchMode.VIEW.name,
+                          initialPageIndex = if (route.hasExplicitInitialPage) route.initialPageIndex else 0,
+                          initialScrollOffset = if (route.hasExplicitInitialPage) route.returnViewerScrollOffset else 0,
+                          initialReadingMode = route.returnViewerReadingMode,
+                          initialIsMobileView = route.returnViewerIsMobileView,
+                        )
+                      ) {
+                        launchSingleTop = true
+                      }
                     }
+                    viewModel.onMeaningfulTaskCompleted()
                   },
                   onBack = { navController.popBackStack() },
                 )
@@ -1165,6 +1311,7 @@ private fun PocketPdfRootApp(
                     navController.navigate(PdfViewerRoute(pdfId, ViewerLaunchMode.VIEW.name)) {
                       launchSingleTop = true
                     }
+                    viewModel.onMeaningfulTaskCompleted()
                   },
                 )
               }
@@ -1184,6 +1331,32 @@ private fun PocketPdfRootApp(
                     )
                   },
                   initialVersionCode = route.targetVersionCode,
+                )
+              }
+
+              composable<AboutCreditsRoute> { entry ->
+                val route = entry.toRoute<AboutCreditsRoute>()
+                val pageType = AboutCreditsPageType.fromRouteValue(route.pageType)
+                AboutCreditsScreen(
+                  pageType = pageType,
+                  onExit = {
+                    if (navController.currentBackStackEntry?.destination?.hasRoute<AboutCreditsRoute>() == true) {
+                      navController.popBackStack()
+                      showSettingsDialog = true
+                    }
+                  },
+                )
+              }
+
+              composable<AccountCloudBackupRoute> {
+                val app = activity.application as PocketPdfApplication
+                com.example.ui.screens.backup.AccountCloudBackupScreen(
+                  coordinator = app.cloudBackupCoordinator,
+                  isOnline = isOnline,
+                  onBack = {
+                    viewModel.refreshPreferencesAfterBackupRestore()
+                    navController.popBackStack()
+                  },
                 )
               }
             }
@@ -1239,6 +1412,21 @@ private fun PocketPdfRootApp(
     onOpenChangelog = {
       navController.navigate(WhatsNewRoute()) { launchSingleTop = true }
     },
+    onOpenAbout = {
+      navController.navigate(AboutCreditsRoute(AboutCreditsPageType.ABOUT.name)) {
+        launchSingleTop = true
+      }
+    },
+    onOpenCredits = {
+      navController.navigate(AboutCreditsRoute(AboutCreditsPageType.CREDITS.name)) {
+        launchSingleTop = true
+      }
+    },
+    onOpenCloudBackup = {
+      navController.navigate(AccountCloudBackupRoute) { launchSingleTop = true }
+    },
+    isHomeRoute = isHomeRoute,
+    onRequestDefaultPdfReader = onRequestDefaultPdfReader,
     onSaveExportedFileCopy = toolController.saveExportedFile,
   )
 }
@@ -1250,32 +1438,31 @@ private fun RewardCenterRouteContent(
   isOnline: Boolean,
   onOpenThemeStudio: () -> Unit,
 ) {
-  val dailyAllowanceManager =
-    remember(activity) { com.example.ads.DailyAllowanceManager(activity.applicationContext) }
-  val dailyQuotas by dailyAllowanceManager.snapshots.collectAsStateWithLifecycle()
   val balances by viewModel.balances.collectAsStateWithLifecycle()
   val adLoadState by viewModel.adLoadState.collectAsStateWithLifecycle()
   val activeTheme by viewModel.activeTheme.collectAsStateWithLifecycle()
   val unlockedThemes by viewModel.unlockedThemes.collectAsStateWithLifecycle()
   val activeFont by viewModel.activeFont.collectAsStateWithLifecycle()
-  val unlockedFonts by viewModel.unlockedFonts.collectAsStateWithLifecycle()
   val adDisplayState by viewModel.adDisplayState.collectAsStateWithLifecycle()
+
+  LaunchedEffect(Unit) {
+    viewModel.onRewardsCenterEntered(activity)
+  }
 
   RewardsCenterScreen(
     balances = balances,
-    dailyQuotas = dailyQuotas,
     adLoadState = adLoadState,
     isOnline = isOnline,
     activeTheme = activeTheme,
     unlockedThemes = unlockedThemes,
     activeFont = activeFont,
-    unlockedFonts = unlockedFonts,
-    onRequestUnlock = viewModel::requestRewardPrompt,
-    onRetryLoadAd = { viewModel.retryLoadAd(activity) },
+    onWatchAdForCredits = viewModel::requestEarnCreditsAd,
     onSelectOrUnlockTheme = viewModel::selectOrUnlockTheme,
-    onSelectOrUnlockFont = viewModel::selectOrUnlockFont,
+    onSelectFont = viewModel::selectOrUnlockFont,
     onOpenThemeStudio = onOpenThemeStudio,
     adDisplayState = adDisplayState,
+    onRetryAdLoad = { viewModel.retryLoadAd(activity) },
+    onSupportPocketPdf = { viewModel.openSupportKori(activity) },
   )
 }
 
@@ -1332,6 +1519,11 @@ private fun MainDialogsHost(
   onOpenRewardCenter: () -> Unit,
   onCheckForUpdates: () -> Unit,
   onOpenChangelog: () -> Unit,
+  onOpenAbout: () -> Unit,
+  onOpenCredits: () -> Unit,
+  onOpenCloudBackup: () -> Unit,
+  isHomeRoute: Boolean,
+  onRequestDefaultPdfReader: (Boolean) -> Unit,
   onSaveExportedFileCopy: (java.io.File, String) -> Unit,
 ) {
   val pendingUnlockTarget by viewModel.pendingUnlockTarget.collectAsStateWithLifecycle()
@@ -1345,22 +1537,48 @@ private fun MainDialogsHost(
     viewModel.showNotificationPermissionPrompt.collectAsStateWithLifecycle()
   val showStoragePermissionPrompt by
     viewModel.showStoragePermissionPrompt.collectAsStateWithLifecycle()
+  val preferredReadingMode by viewModel.pdfReadingMode.collectAsStateWithLifecycle()
+  val showSupportWelcomeBackDialog by
+    viewModel.showSupportWelcomeBackDialog.collectAsStateWithLifecycle()
+  val isDefaultPdfReader by viewModel.isPocketPdfDefaultReader.collectAsStateWithLifecycle()
+  val activeEngagementDialog by viewModel.activeEngagementDialog.collectAsStateWithLifecycle()
+  val cloudBackupCoordinator = (activity.application as PocketPdfApplication).cloudBackupCoordinator
+  val cloudAccountState by cloudBackupCoordinator.accountState.collectAsStateWithLifecycle()
+  val cloudBackupSettings by cloudBackupCoordinator.settings.collectAsStateWithLifecycle()
+  val cloudBackupProgress by cloudBackupCoordinator.progress.collectAsStateWithLifecycle()
+  val cloudBackupBadge =
+    when (cloudAccountState) {
+      is com.example.backup.CloudAccountState.SignedIn -> "Signed In"
+      is com.example.backup.CloudAccountState.SigningIn -> "Connecting"
+      is com.example.backup.CloudAccountState.SignedOut -> "Optional"
+    }
 
   if (showSettingsDialog) {
     SettingsAndLanguageDialog(
       isOnline = isOnline,
       onSelectLanguage = viewModel::setLanguage,
+      readingMode = preferredReadingMode,
+      onSelectReadingMode = viewModel::setPdfReadingMode,
       onOpenPrivacy = { viewModel.setShowPrivacyDialog(true) },
       onOpenRewardCenter = onOpenRewardCenter,
       onDismiss = onDismissSettings,
       onCheckForUpdates = onCheckForUpdates,
       onOpenChangelog = onOpenChangelog,
+      onOpenAbout = onOpenAbout,
+      onOpenCredits = onOpenCredits,
+      onOpenCloudBackup = onOpenCloudBackup,
+      cloudBackupBadge = cloudBackupBadge,
+      cloudAccountState = cloudAccountState,
+      cloudBackupSettings = cloudBackupSettings,
+      cloudBackupProgress = cloudBackupProgress,
+      isDefaultPdfReader = isDefaultPdfReader,
+      onRequestDefaultPdfReader = { onRequestDefaultPdfReader(false) },
       unreadNotificationCount = unreadNotificationCount,
       onOpenNotificationCenter = onOpenNotificationCenter,
       notificationSettings = notificationSettings,
       notificationPermissionStatus = notificationPermissionStatus,
       onToggleNotificationSetting = viewModel::setNotificationSetting,
-      onRequestEnableNotifications = viewModel::requestNotificationPermissionPromptManually,
+      onRequestEnableNotifications = onRequestSystemNotificationPermission,
       onOpenAndroidNotificationSettings = viewModel::openAndroidNotificationSettings,
       storageAccessStatus = storageAccessStatus,
       onRequestStorageAccess = viewModel::requestStorageAccessPromptManually,
@@ -1372,7 +1590,7 @@ private fun MainDialogsHost(
       settings = notificationSettings,
       permissionStatus = notificationPermissionStatus,
       onToggleSetting = viewModel::setNotificationSetting,
-      onRequestEnablePermission = viewModel::requestNotificationPermissionPromptManually,
+      onRequestEnablePermission = onRequestSystemNotificationPermission,
       onOpenAndroidSettings = viewModel::openAndroidNotificationSettings,
       onDismiss = onDismissNotificationSettings,
     )
@@ -1439,6 +1657,66 @@ private fun MainDialogsHost(
     com.example.ui.components.OnboardingDialog(
       onDismiss = viewModel::dismissOnboarding,
     )
+  }
+
+  if (showSupportWelcomeBackDialog) {
+    SupportWelcomeBackDialog(
+      onContinue = viewModel::dismissSupportWelcomeBackDialog,
+    )
+  }
+
+  val hasBlockingDialog =
+    showOnboarding ||
+      showNotificationPermissionPrompt ||
+      showStoragePermissionPrompt ||
+      pendingUnlockTarget != null ||
+      showPrivacyDialog ||
+      toolResultModal != null ||
+      showSupportWelcomeBackDialog
+
+  val shouldShowCloudBackupIntro =
+    !hasBlockingDialog &&
+      !showSettingsDialog &&
+      !showNotificationSettingsDialog &&
+      isHomeRoute &&
+      activeEngagementDialog == ActiveEngagementDialog.NONE &&
+      cloudAccountState is com.example.backup.CloudAccountState.SignedOut &&
+      !cloudBackupSettings.hasSeenIntroDialog
+
+  if (shouldShowCloudBackupIntro) {
+    com.example.ui.components.CloudBackupIntroDialog(
+      onConnectGoogleAccount = {
+        cloudBackupCoordinator.preferencesStore.markIntroDialogSeen()
+        onOpenCloudBackup()
+      },
+      onMaybeLater = {
+        cloudBackupCoordinator.preferencesStore.markIntroDialogSeen()
+      },
+    )
+  } else if (!hasBlockingDialog) {
+    when (activeEngagementDialog) {
+      ActiveEngagementDialog.DEFAULT_PDF_READER -> {
+        DefaultPdfReaderInvitationDialog(
+          onMakeDefault = { onRequestDefaultPdfReader(true) },
+          onMaybeLater = viewModel::onDefaultPdfReaderMaybeLater,
+          onDontAskAgain = viewModel::onDefaultPdfReaderDontAskAgain,
+        )
+      }
+      ActiveEngagementDialog.SMART_REVIEW -> {
+        SmartReviewInvitationDialog(
+          onRatePocketPdf = { viewModel.onRatePocketPdfSelected(activity) },
+          onMaybeLater = viewModel::onReviewMaybeLater,
+          onNeverAskAgain = viewModel::onReviewNeverAskAgain,
+        )
+      }
+      ActiveEngagementDialog.PLAY_STORE_REVIEW_FALLBACK -> {
+        PlayStoreReviewFallbackDialog(
+          onOpenPlayStore = { viewModel.onOpenPlayStoreListing(activity) },
+          onDismiss = viewModel::dismissPlayStoreReviewFallback,
+        )
+      }
+      ActiveEngagementDialog.NONE -> Unit
+    }
   }
 }
 

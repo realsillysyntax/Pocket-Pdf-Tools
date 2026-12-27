@@ -119,8 +119,8 @@ class EdgeToEdgeCompatibilityTest {
       insetsController.isAppearanceLightNavigationBars,
     )
 
-    // Switch to Alabaster Studio (defaultDarkMode = false) -> light-theme dark icons
-    ThemeFontPrefs.setActiveTheme(context, SketchColorTheme.BAUHAUS_PRINT)
+    // Switch to light theme (defaultDarkMode = false) -> light-theme dark icons
+    ThemeFontPrefs.unlockTheme(context, SketchColorTheme.BAUHAUS_PRINT)
     composeRule.waitForIdle()
     Thread.sleep(50)
     composeRule.waitForIdle()
@@ -132,6 +132,22 @@ class EdgeToEdgeCompatibilityTest {
       "Light theme must switch navigation bar icons to dark-on-light",
       insetsController.isAppearanceLightNavigationBars,
     )
+    controller.pause().stop().destroy()
+  }
+
+  @Test
+  @Config(sdk = [33])
+  fun `MainActivity edge-to-edge and cutout mode work cleanly on Android 13`() {
+    val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+    val activity = controller.get()
+    composeRule.waitForIdle()
+
+    val window = activity.window
+    assertEquals(
+      WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS,
+      window.attributes.layoutInDisplayCutoutMode,
+    )
+    assertFalse(shadowOf(window).getFlag(WindowManager.LayoutParams.FLAG_FULLSCREEN))
     controller.pause().stop().destroy()
   }
 

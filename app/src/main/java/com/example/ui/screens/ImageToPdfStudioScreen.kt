@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.security.PdfPasswordPolicy
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -1929,11 +1930,30 @@ private fun ConvertSettingsSheetContent(
       }
       Checkbox(checked = passwordEnabled, onCheckedChange = onPasswordEnabledChange)
     }
+    val passwordValidation =
+      remember(passwordEnabled, password) {
+        if (passwordEnabled) PdfPasswordPolicy.validateNewLockPassword(password)
+        else PdfPasswordPolicy.ValidationResult.Valid
+      }
     if (passwordEnabled) {
+      val showValidationError =
+        password.isNotEmpty() && passwordValidation is PdfPasswordPolicy.ValidationResult.Invalid
       OutlinedTextField(
         value = password,
         onValueChange = onPasswordChange,
-        label = { Text("PDF Password (min 3 chars)") },
+        label = { Text("PDF Password (min ${PdfPasswordPolicy.MIN_LENGTH} chars)") },
+        isError = showValidationError,
+        supportingText = {
+          val msg =
+            when {
+              canUpdateExisting && password.isBlank() ->
+                "For your security, passwords are not saved on disk. Re-enter a password to keep this PDF locked."
+              passwordValidation is PdfPasswordPolicy.ValidationResult.Invalid && password.isNotEmpty() ->
+                passwordValidation.reason
+              else -> "Protected with AES-256 encryption (8+ chars, mixed character types)."
+            }
+          Text(msg)
+        },
         visualTransformation = PasswordVisualTransformation(),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("convert_password_input"),
@@ -2069,7 +2089,9 @@ private fun ConvertSettingsSheetContent(
 
     Spacer(Modifier.height(6.dp))
 
-    val isInputValid = fileName.isNotBlank() && (!passwordEnabled || password.trim().length >= 3)
+    val isInputValid =
+      fileName.isNotBlank() &&
+        (!passwordEnabled || passwordValidation is PdfPasswordPolicy.ValidationResult.Valid)
     if (canUpdateExisting) {
       Column(
         modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),

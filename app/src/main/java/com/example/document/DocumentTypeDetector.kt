@@ -3,6 +3,8 @@ package com.example.document
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.security.OfficeArchiveSecurity
+import com.example.security.UriBoundaryValidator
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -94,6 +96,15 @@ object DocumentTypeDetector {
     val resolver = context.contentResolver
     val declaredMime = runCatching { resolver.getType(uri) }.getOrNull()
     val displayName = resolveDisplayName(context, uri)
+    if (UriBoundaryValidator.isPrivateInternalFileUri(context, uri)) {
+      return DetectedDocumentInfo(
+        format = DocumentFormat.UNSUPPORTED,
+        displayName = displayName,
+        mimeType = declaredMime ?: "application/octet-stream",
+        isVerifiedContent = false,
+        errorMessage = "Access to internal app storage via file URI is blocked.",
+      )
+    }
     val extFormat = DocumentFormat.fromExtension(displayName.substringAfterLast('.', ""))
     val mimeFormat = DocumentFormat.fromMimeType(declaredMime)
     val hintFormat = extFormat ?: mimeFormat
@@ -195,7 +206,14 @@ object DocumentTypeDetector {
     if (headerLength >= 4 && header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() &&
       (header[2] == 0x03.toByte() || header[2] == 0x05.toByte())
     ) {
-      val zipDetected = runCatching { zipEntriesProvider() }.getOrNull()
+      val zipDetected =
+        try {
+          zipEntriesProvider()
+        } catch (_: OfficeArchiveSecurity.UnsafeArchiveException) {
+          return DocumentFormat.UNSUPPORTED
+        } catch (_: Throwable) {
+          null
+        }
       if (zipDetected != null) return zipDetected
       if (hintFormat in setOf(DocumentFormat.DOCX, DocumentFormat.XLSX, DocumentFormat.PPTX, DocumentFormat.ODT, DocumentFormat.ODS, DocumentFormat.ODP)) {
         return hintFormat!!
@@ -243,9 +261,17 @@ object DocumentTypeDetector {
 
   private fun inspectZipContainer(inputStream: InputStream): DocumentFormat? {
     ZipInputStream(inputStream).use { zis ->
+      var entryCount = 0
       var entry = zis.nextEntry
       while (entry != null) {
-        val name = entry.name
+        entryCount++
+        if (entryCount > OfficeArchiveSecurity.MAX_ZIP_ENTRIES) {
+          throw OfficeArchiveSecurity.UnsafeArchiveException(
+            "Office archive exceeds maximum ZIP entry count."
+          )
+        }
+        val name = entry.name.orEmpty()
+        OfficeArchiveSecurity.validateZipEntryName(name)
         when {
           name == "mimetype" -> {
             val mimeText = zis.readBytesLimited(256).toString(Charsets.UTF_8).trim()

@@ -18,4 +18,25 @@
     <string name="notif_channel_alerts_desc">High-priority alerts for failed tasks, missing files, or storage warnings.</string>
     <string name="notif_center_title">Notifications</string>
     <string name="notif_permission_title">Stay Updated on Your PDF Tasks</string>
+    <string name="fcm_default_channel_id" translatable="false">pocket_pdf_updates</string>
+
+    <!-- Default PDF Reader & Smart Review Invitations -->
+    <string name="default_pdf_title">Make PDF Tasks Easy</string>
+    <string name="default_pdf_message">Enjoying Pocket PDF? Make us your default PDF reader for a smoother way to open and manage your PDF files.</string>
+    <string name="default_pdf_confirm">Make Default</string>
+    <string name="default_pdf_later">Maybe Later</string>
+    <string name="default_pdf_never">Don\'t Ask Again</string>
+    <string name="default_pdf_status_confirmed">Pocket PDF is now your default PDF reader.</string>
+    <string name="default_pdf_settings_title">Default PDF Reader</string>
+    <string name="default_pdf_settings_active">Pocket PDF is set as your default PDF reader.</string>
+    <string name="default_pdf_settings_inactive">Choose Pocket PDF when opening a PDF and select Always.</string>
+
+    <string name="review_title">Enjoying Pocket PDF?</string>
+    <string name="review_message">Your feedback helps us improve Pocket PDF and make it even better.</string>
+    <string name="review_rate_button">Rate Pocket PDF</string>
+    <string name="review_maybe_later">Maybe Later</string>
+    <string name="review_never_ask">Never Ask Again</string>
+    <string name="review_fallback_title">Rate on Google Play</string>
+    <string name="review_fallback_message">In-app rating is unavailable right now. Would you like to open Pocket PDF on Google Play?</string>
+    <string name="review_open_play_store">Open Google Play</string>
 </resources>

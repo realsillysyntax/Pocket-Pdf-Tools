@@ -3,11 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,12 +11,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,27 +26,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FontDownload
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WifiOff
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,20 +63,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ads.AdDisplayState
 import com.example.ads.AdLoadState
-import com.example.ads.DailyAllowanceManager
-import com.example.ads.FeatureQuotaSnapshot
-import com.example.ads.OnlineFeatureQuota
+import com.example.ads.CreditCostConfig
+import com.example.ads.CreditFeature
 import com.example.ads.RewardBalances
-import com.example.ads.RewardType
+import com.example.support.SupportKoriLauncher
 import com.example.ui.theme.AnimatedActionState
 import com.example.ui.theme.AppFontStyle
-import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.LocalPocketThemeIdentity
 import com.example.ui.theme.PocketActionButton
 import com.example.ui.theme.PocketMotionSpecs
@@ -95,205 +86,225 @@ import com.example.ui.theme.SketchColorTheme
 import com.example.ui.theme.SubtleEntranceBox
 import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.rememberPrefersReducedMotion
-import kotlinx.coroutines.delay
+
+private val SupportIndigoAccent = Color(0xFF6366F1)
+private val SupportPurpleTint = Color(0xFFA78BFA)
 
 @Composable
 fun RewardsCenterScreen(
   balances: RewardBalances,
-  dailyQuotas: List<FeatureQuotaSnapshot>,
   adLoadState: AdLoadState,
   isOnline: Boolean,
   activeTheme: SketchColorTheme,
   unlockedThemes: Set<String>,
   activeFont: AppFontStyle,
-  unlockedFonts: Set<String>,
-  onRequestUnlock: (RewardType) -> Unit,
-  onRetryLoadAd: () -> Unit,
+  onWatchAdForCredits: () -> Unit,
   onSelectOrUnlockTheme: (SketchColorTheme) -> Unit,
-  onSelectOrUnlockFont: (AppFontStyle) -> Unit,
+  onSelectFont: (AppFontStyle) -> Unit,
   onOpenThemeStudio: (() -> Unit)? = null,
   adDisplayState: AdDisplayState = AdDisplayState.Idle,
+  onRetryAdLoad: () -> Unit = {},
+  onSupportPocketPdf: () -> Unit = {},
 ) {
+  val context = LocalContext.current
   val reducedMotion = rememberPrefersReducedMotion()
   val identity = LocalPocketThemeIdentity.current
   var contentVisible by remember { mutableStateOf(false) }
-  var recentTapRewardType by remember { mutableStateOf<RewardType?>(null) }
 
   LaunchedEffect(Unit) { contentVisible = true }
-  LaunchedEffect(recentTapRewardType) {
-    if (recentTapRewardType != null) {
-      delay(650L)
-      recentTapRewardType = null
-    }
-  }
 
-  val isUnlimitedFree = DailyAllowanceManager.IS_UNLIMITED_LAUNCH_MODE
-  val adReady = adLoadState is AdLoadState.Ready
-  val animOcrCredits by
+  val animWalletCredits by
     animateIntAsState(
-      targetValue = balances.batchOcrCredits,
+      targetValue = balances.effectiveTotalCredits,
       animationSpec = tween(PocketMotionSpecs.duration(280, reducedMotion)),
-      label = "rc_ocr_credits",
+      label = "rc_unified_wallet_credits",
     )
-  val animConvCredits by
-    animateIntAsState(
-      targetValue = balances.batchConversionCredits,
-      animationSpec = tween(PocketMotionSpecs.duration(280, reducedMotion)),
-      label = "rc_conv_credits",
-    )
-  val animDocCredits by
-    animateIntAsState(
-      targetValue = balances.batchDocumentCredits,
-      animationSpec = tween(PocketMotionSpecs.duration(280, reducedMotion)),
-      label = "rc_doc_credits",
-    )
-  val passHoursRemaining = balances.remainingPassHours()
-  val unlockedThemeCount =
-    if (isUnlimitedFree) SketchColorTheme.entries.size
-    else SketchColorTheme.entries.count { it.isFreeDefault || it.id in unlockedThemes }
-  val unlockedFontCount =
-    if (isUnlimitedFree) AppFontStyle.entries.size
-    else AppFontStyle.entries.count { it.isFreeDefault || it.id in unlockedFonts }
+  val creditsPerAd = remember(context) { CreditCostConfig.creditsPerRewardedAd(context) }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
-      modifier = Modifier.fillMaxSize().widthIn(max = 760.dp).testTag("rewards_center_screen_list"),
-      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-      verticalArrangement = Arrangement.spacedBy(20.dp),
+      modifier = Modifier.fillMaxSize().widthIn(max = 720.dp).testTag("rewards_center_screen_list"),
+      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-      // 1. Premium Current Rewards Dashboard Hero Card
+      // 1. Support Pocket PDF
       item {
         AnimatedVisibility(
           visible = contentVisible,
           enter = PocketMotionSpecs.panelEnter(reducedMotion),
           exit = PocketMotionSpecs.panelExit(reducedMotion),
         ) {
-          RewardsDashboardHeroCard(
-            ocrCredits = animOcrCredits,
-            conversionCredits = animConvCredits,
-            documentCredits = animDocCredits,
-            passHoursRemaining = passHoursRemaining,
-            isPassActive = balances.isAdvancedPassActive(),
-            isUnlimitedFree = isUnlimitedFree,
+          SupportPocketPdfSectionCard(
+            onSupportClick = onSupportPocketPdf,
+          )
+        }
+      }
+
+      // 2. Unified Credit Wallet
+      item {
+        SubtleEntranceBox(visible = contentVisible, delayMillis = 25) {
+          UnifiedCreditWalletCard(
+            credits = animWalletCredits,
+            welcomeCreditsGranted = balances.welcomeCreditsGranted,
+          )
+        }
+      }
+
+      // 3. Earn Free Credits (Single Watch Ad Button)
+      item {
+        SubtleEntranceBox(visible = contentVisible, delayMillis = 45) {
+          EarnFreeCreditsCard(
+            creditsPerAd = creditsPerAd,
             isOnline = isOnline,
             adLoadState = adLoadState,
-            adReady = adReady,
-            unlockedThemeCount = unlockedThemeCount,
-            unlockedFontCount = unlockedFontCount,
-            activeThemeName = activeTheme.displayName,
-            activeFontName = activeFont.displayName,
-            onRetryLoadAd = onRetryLoadAd,
+            adDisplayState = adDisplayState,
+            onWatchAdClick = onWatchAdForCredits,
+            onRetryAdLoad = onRetryAdLoad,
           )
         }
       }
 
-      // 2. Batch Tool Activation Cards with Progress Bars & Watch Ad Feedback
+      // 4. Credit-Based Features (Clean, compact cost list)
       item {
-        SubtleEntranceBox(visible = contentVisible, delayMillis = 35) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          RewardsSectionHeader(
-            icon = Icons.Rounded.Bolt,
-            title = "Batch Tool Activation",
-            subtitle =
-              if (isUnlimitedFree) "Stack batch credits anytime with optional ads"
-              else "Track batch credits and 24h passes",
-          )
-
-          BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val twoColumn = maxWidth >= 560.dp
-            val types = RewardType.entries
-            if (twoColumn) {
-              Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                types.chunked(2).forEach { pair ->
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                  ) {
-                    pair.forEach { rewardType ->
-                      BatchActivationDashboardCard(
-                        rewardType = rewardType,
-                        balances = balances,
-                        isUnlimitedFree = isUnlimitedFree,
-                        isOnline = isOnline,
-                        adLoadState = adLoadState,
-                        adDisplayState = adDisplayState,
-                        isRecentlyTapped = recentTapRewardType == rewardType,
-                        reducedMotion = reducedMotion,
-                        onWatchAd = {
-                          recentTapRewardType = rewardType
-                          onRequestUnlock(rewardType)
-                        },
-                        modifier = Modifier.weight(1f),
-                      )
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                  }
-                }
-              }
-            } else {
-              Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                types.forEach { rewardType ->
-                  BatchActivationDashboardCard(
-                    rewardType = rewardType,
-                    balances = balances,
-                    isUnlimitedFree = isUnlimitedFree,
-                    isOnline = isOnline,
-                    adLoadState = adLoadState,
-                    adDisplayState = adDisplayState,
-                    isRecentlyTapped = recentTapRewardType == rewardType,
-                    reducedMotion = reducedMotion,
-                    onWatchAd = {
-                      recentTapRewardType = rewardType
-                      onRequestUnlock(rewardType)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                  )
-                }
-              }
-            }
-          }
-        }
-        }
-      }
-
-      // 3. Online AI Tool Quotas Card
-      if (dailyQuotas.isNotEmpty()) {
-        item {
-          SubtleEntranceBox(visible = contentVisible, delayMillis = 70) {
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SubtleEntranceBox(visible = contentVisible, delayMillis = 65) {
+          Column(
+            modifier = Modifier.fillMaxWidth().testTag("rc_features_section"),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
             RewardsSectionHeader(
-              icon = Icons.Rounded.Verified,
-              title = "Online Tool Quotas",
-              subtitle =
-                if (isUnlimitedFree) "Included daily usage limits"
-                else "10 free daily uses per workflow plus saved credits",
+              icon = Icons.Rounded.Bolt,
+              title = "Credit-Based Features",
+              subtitle = "All online & batch tools share your unified credit wallet.",
             )
 
             Surface(
               shape = identity.cardShape,
               color = MaterialTheme.colorScheme.surfaceContainerLow,
-              tonalElevation = 2.dp,
-              border = BorderStroke(identity.cardStrokeWidth.coerceAtMost(1.25.dp), identity.accentRimColor.copy(alpha = 0.55f)),
+              tonalElevation = 1.dp,
+              border =
+                BorderStroke(
+                  width = 1.dp,
+                  color = identity.accentRimColor.copy(alpha = 0.36f),
+                ),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Column(modifier = Modifier.fillMaxWidth()) {
-                dailyQuotas.forEachIndexed { index, quota ->
-                  val icon =
-                    when (quota.feature) {
-                      OnlineFeatureQuota.ONLINE_OCR -> Icons.Rounded.DocumentScanner
-                      OnlineFeatureQuota.AI_SMART_SIGNATURE -> Icons.Rounded.AutoAwesome
-                      OnlineFeatureQuota.ONLINE_BATCH_PROCESSING -> Icons.Rounded.Layers
-                      OnlineFeatureQuota.OTHER_ONLINE_AI -> Icons.Rounded.CardGiftcard
-                    }
-                  OnlineQuotaDashboardRow(
-                    quota = quota,
-                    icon = icon,
-                    isUnlimitedFree = isUnlimitedFree,
-                    reducedMotion = reducedMotion,
+                CreditFeature.entries.forEachIndexed { index, feature ->
+                  val cost = remember(context, feature) { CreditCostConfig.costFor(feature, context) }
+                  CreditFeatureCostRow(
+                    feature = feature,
+                    creditCost = cost,
                   )
-                  if (index < dailyQuotas.lastIndex) {
+                  if (index < CreditFeature.entries.lastIndex) {
                     HorizontalDivider(
-                      color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                      color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f),
+                      modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                  }
+                }
+              }
+            }
+
+            Text(
+              text = "Offline reading, editing, merging, splitting, and single-page OCR remain free.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+      }
+
+      // 5. Themes (Rewarded Ad Unlocks Only)
+      item {
+        SubtleEntranceBox(visible = contentVisible, delayMillis = 85) {
+          Column(
+            modifier = Modifier.fillMaxWidth().testTag("rc_themes_section"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              RewardsSectionHeader(
+                icon = Icons.Rounded.Palette,
+                title = "Themes",
+                subtitle = "Unlock permanently with one rewarded ad",
+                modifier = Modifier.weight(1f),
+              )
+              if (onOpenThemeStudio != null) {
+                PocketTonalActionButton(
+                  onClick = onOpenThemeStudio,
+                  text = "Theme Studio",
+                  idleIcon = Icons.Rounded.Tune,
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                  modifier = Modifier.testTag("rc_open_theme_studio_button"),
+                )
+              }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              SketchColorTheme.entries.chunked(2).forEach { pair ->
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  pair.forEach { theme ->
+                    val unlocked = theme.isFreeDefault || theme.id in unlockedThemes
+                    val active = theme == activeTheme
+                    ThemePreviewDashboardCard(
+                      theme = theme,
+                      isUnlocked = unlocked,
+                      isActive = active,
+                      isOnline = isOnline,
+                      reducedMotion = reducedMotion,
+                      onClick = { onSelectOrUnlockTheme(theme) },
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
+                  if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // 6. Fonts (Clean direct selection, no ad-unlocking)
+      item {
+        SubtleEntranceBox(visible = contentVisible, delayMillis = 105) {
+          Column(
+            modifier = Modifier.fillMaxWidth().testTag("rc_fonts_section"),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            RewardsSectionHeader(
+              icon = Icons.Rounded.FontDownload,
+              title = "Fonts",
+              subtitle = "Choose a reading and interface typeface",
+            )
+
+            Surface(
+              shape = identity.cardShape,
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              tonalElevation = 1.dp,
+              border =
+                BorderStroke(
+                  width = 1.dp,
+                  color = identity.accentRimColor.copy(alpha = 0.36f),
+                ),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.fillMaxWidth()) {
+                AppFontStyle.entries.forEachIndexed { index, font ->
+                  FontSpecimenRow(
+                    font = font,
+                    isActive = font == activeFont,
+                    reducedMotion = reducedMotion,
+                    onClick = { onSelectFont(font) },
+                  )
+                  if (index < AppFontStyle.entries.lastIndex) {
+                    HorizontalDivider(
+                      color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.38f),
                       modifier = Modifier.padding(horizontal = 16.dp),
                     )
                   }
@@ -301,126 +312,134 @@ fun RewardsCenterScreen(
               }
             }
           }
-          }
         }
       }
 
-      // 4. Visual Themes Dashboard Grid
-      item {
-        SubtleEntranceBox(visible = contentVisible, delayMillis = 105) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            RewardsSectionHeader(
-              icon = Icons.Rounded.Palette,
-              title = "Themes & Visual Editions",
-              subtitle = "Switch app colors and card styles",
-              modifier = Modifier.weight(1f),
-            )
-            if (onOpenThemeStudio != null) {
-              PocketTonalActionButton(
-                onClick = onOpenThemeStudio,
-                text = "Theme Studio",
-                idleIcon = Icons.Rounded.Tune,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("rc_open_theme_studio_button"),
-              )
-            }
-          }
-
-          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            SketchColorTheme.entries.chunked(2).forEach { pair ->
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                pair.forEach { theme ->
-                  val unlocked = isUnlimitedFree || theme.isFreeDefault || theme.id in unlockedThemes
-                  val active = theme == activeTheme
-                  ThemePreviewDashboardCard(
-                    theme = theme,
-                    isUnlocked = unlocked,
-                    isActive = active,
-                    isOnline = isOnline,
-                    reducedMotion = reducedMotion,
-                    onClick = { onSelectOrUnlockTheme(theme) },
-                    modifier = Modifier.weight(1f),
-                  )
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-              }
-            }
-          }
-        }
-        }
-      }
-
-      // 5. Typography Specimen Card
-      item {
-        SubtleEntranceBox(visible = contentVisible, delayMillis = 140) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          RewardsSectionHeader(
-            icon = Icons.Rounded.FontDownload,
-            title = "App Typography",
-            subtitle = "Switch header and body typefaces",
-          )
-
-          Surface(
-            shape = identity.cardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 2.dp,
-            border = BorderStroke(identity.cardStrokeWidth.coerceAtMost(1.25.dp), identity.accentRimColor.copy(alpha = 0.55f)),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-              AppFontStyle.entries.forEachIndexed { index, font ->
-                val unlocked = isUnlimitedFree || font.isFreeDefault || font.id in unlockedFonts
-                val active = font == activeFont
-                FontSpecimenRow(
-                  font = font,
-                  isUnlocked = unlocked,
-                  isActive = active,
-                  isOnline = isOnline,
-                  reducedMotion = reducedMotion,
-                  onClick = { onSelectOrUnlockFont(font) },
-                )
-                if (index < AppFontStyle.entries.lastIndex) {
-                  HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                  )
-                }
-              }
-            }
-          }
-        }
-        }
-      }
-
-      item { Spacer(Modifier.height(14.dp)) }
+      item { Spacer(Modifier.height(16.dp)) }
     }
   }
 }
 
 @Composable
-private fun RewardsDashboardHeroCard(
-  ocrCredits: Int,
-  conversionCredits: Int,
-  documentCredits: Int,
-  passHoursRemaining: Long,
-  isPassActive: Boolean,
-  isUnlimitedFree: Boolean,
-  isOnline: Boolean,
-  adLoadState: AdLoadState,
-  adReady: Boolean,
-  unlockedThemeCount: Int,
-  unlockedFontCount: Int,
-  activeThemeName: String,
-  activeFontName: String,
-  onRetryLoadAd: () -> Unit,
+private fun SupportPocketPdfSectionCard(
+  onSupportClick: () -> Unit,
+) {
+  val identity = LocalPocketThemeIdentity.current
+
+  Surface(
+    shape = identity.cardShape,
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    tonalElevation = 2.dp,
+    border =
+      BorderStroke(
+        width = 1.dp,
+        color = SupportIndigoAccent.copy(alpha = 0.36f),
+      ),
+    modifier = Modifier.fillMaxWidth().testTag("rc_support_section"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = SupportIndigoAccent.copy(alpha = 0.16f),
+          border = BorderStroke(1.dp, SupportIndigoAccent.copy(alpha = 0.32f)),
+          modifier = Modifier.size(42.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Rounded.Favorite,
+              contentDescription = null,
+              tint = SupportPurpleTint,
+              modifier = Modifier.size(21.dp),
+            )
+          }
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = "Support Pocket PDF",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = "Official SupportKori Page",
+            style = MaterialTheme.typography.labelSmall,
+            color = SupportPurpleTint,
+          )
+        }
+      }
+
+      Text(
+        text = "Your support helps us maintain Pocket PDF and build better features.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, SupportIndigoAccent.copy(alpha = 0.24f)),
+        modifier =
+          Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onSupportClick)
+            .testTag("rc_support_link_row"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Language,
+            contentDescription = null,
+            tint = SupportPurpleTint,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = SupportKoriLauncher.SUPPORT_KORI_URL,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = SupportPurpleTint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = "Open SupportKori in browser",
+            tint = SupportPurpleTint,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
+
+      PocketActionButton(
+        onClick = onSupportClick,
+        text = "Support Pocket PDF",
+        idleIcon = Icons.Rounded.Favorite,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = SupportIndigoAccent,
+            contentColor = Color.White,
+          ),
+        modifier = Modifier.fillMaxWidth().testTag("rc_support_button"),
+      )
+    }
+  }
+}
+
+@Composable
+private fun UnifiedCreditWalletCard(
+  credits: Int,
+  welcomeCreditsGranted: Boolean,
 ) {
   val identity = LocalPocketThemeIdentity.current
   val glowColor = identity.glowColor
@@ -428,12 +447,11 @@ private fun RewardsDashboardHeroCard(
   Surface(
     shape = identity.cardShape,
     color = MaterialTheme.colorScheme.surfaceContainerLow,
-    tonalElevation = 4.dp,
-    border = BorderStroke(1.2.dp, identity.accentRimColor.copy(alpha = 0.75f)),
+    tonalElevation = 3.dp,
+    border = BorderStroke(1.1.dp, identity.accentRimColor.copy(alpha = 0.65f)),
     modifier =
       Modifier.fillMaxWidth()
-        .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
-        .testTag("rewards_balance_hero_card"),
+        .testTag("rc_wallet_section"),
   ) {
     Column(
       modifier =
@@ -442,165 +460,134 @@ private fun RewardsDashboardHeroCard(
             drawCircle(
               brush =
                 Brush.radialGradient(
-                  colors = listOf(glowColor.copy(alpha = identity.glowAlpha.coerceAtLeast(0.14f)), Color.Transparent),
-                  center = Offset(size.width * 0.92f, size.height * 0.08f),
+                  colors =
+                    listOf(
+                      glowColor.copy(alpha = identity.glowAlpha.coerceAtLeast(0.12f)),
+                      Color.Transparent,
+                    ),
+                  center = Offset(size.width * 0.92f, size.height * 0.12f),
                   radius = size.maxDimension * 0.55f,
                 ),
-              center = Offset(size.width * 0.92f, size.height * 0.08f),
+              center = Offset(size.width * 0.92f, size.height * 0.12f),
               radius = size.maxDimension * 0.55f,
             )
           }
-          .padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
+          .padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = "Unified Credit Wallet",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = "$credits",
+          style =
+            PocketNumericTextStyle.copy(
+              fontSize = MaterialTheme.typography.displaySmall.fontSize,
+              fontWeight = FontWeight.Bold,
+            ),
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.testTag("rc_wallet_balance_value"),
+        )
+        Text(
+          text = "Credits",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(bottom = 6.dp),
+        )
+      }
+
+      Text(
+        text =
+          if (welcomeCreditsGranted && credits >= CreditCostConfig.WELCOME_CREDITS_AMOUNT) {
+            "Includes ${CreditCostConfig.WELCOME_CREDITS_AMOUNT} welcome credits • Shared across all online tools."
+          } else {
+            "One balance shared across all online & batch PDF tools."
+          },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+@Composable
+private fun EarnFreeCreditsCard(
+  creditsPerAd: Int,
+  isOnline: Boolean,
+  adLoadState: AdLoadState,
+  adDisplayState: AdDisplayState,
+  onWatchAdClick: () -> Unit,
+  onRetryAdLoad: () -> Unit = {},
+) {
+  val identity = LocalPocketThemeIdentity.current
+  val isShowingAd = adDisplayState is AdDisplayState.Showing
+  val isGranted = adDisplayState is AdDisplayState.RewardGranted
+  val isLoading = adLoadState is AdLoadState.Loading
+
+  val actionState =
+    when {
+      isGranted -> AnimatedActionState.SUCCESS
+      isShowingAd || (isOnline && isLoading) -> AnimatedActionState.LOADING
+      else -> AnimatedActionState.IDLE
+    }
+
+  Surface(
+    shape = identity.cardShape,
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    tonalElevation = 2.dp,
+    border = BorderStroke(1.dp, identity.accentRimColor.copy(alpha = 0.45f)),
+    modifier = Modifier.fillMaxWidth().testTag("rc_earn_credits_section"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(18.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-          modifier = Modifier.weight(1f),
-        ) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(42.dp),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              Icon(
-                imageVector = Icons.Rounded.WorkspacePremium,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(22.dp),
-              )
-            }
-          }
-          Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-              text = "Current Rewards",
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-            )
-            Text(
-              text = "$activeThemeName • $activeFontName",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
-        }
-
+        Text(
+          text = "Earn Free Credits",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
         Surface(
           shape = RoundedCornerShape(999.dp),
-          color =
-            when {
-              !isOnline -> MaterialTheme.colorScheme.errorContainer
-              adReady -> EmeraldSuccess.copy(alpha = 0.16f)
-              else -> MaterialTheme.colorScheme.surfaceVariant
-            },
-          border =
-            BorderStroke(
-              1.dp,
-              when {
-                !isOnline -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-                adReady -> EmeraldSuccess.copy(alpha = 0.45f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-              },
-            ),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-          ) {
-            Box(
-              modifier =
-                Modifier.size(7.dp)
-                  .clip(CircleShape)
-                  .background(
-                    when {
-                      !isOnline -> MaterialTheme.colorScheme.error
-                      adReady -> EmeraldSuccess
-                      else -> MaterialTheme.colorScheme.primary
-                    }
-                  )
-            )
-            Text(
-              text =
-                when {
-                  !isOnline -> "Offline"
-                  adReady -> "Ad Ready"
-                  adLoadState is AdLoadState.Loading -> "Loading Ad"
-                  else -> "Ad Standby"
-                },
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.SemiBold,
-              color =
-                when {
-                  !isOnline -> MaterialTheme.colorScheme.onErrorContainer
-                  adReady -> EmeraldSuccess
-                  else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-          }
+          Text(
+            text = "+$creditsPerAd Credits",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
         }
       }
 
-      // 2x2 Current Rewards KPI Dashboard Tiles
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          HeroRewardStatCard(
-            icon = Icons.Rounded.DocumentScanner,
-            label = "Batch OCR",
-            value = "$ocrCredits",
-            unit = "credits",
-            highlightBadge = if (isUnlimitedFree && ocrCredits == 0) "Open" else null,
-            modifier = Modifier.weight(1f),
-          )
-          HeroRewardStatCard(
-            icon = Icons.Rounded.FolderCopy,
-            label = "Batch Convert",
-            value = "$conversionCredits",
-            unit = "credits",
-            highlightBadge = if (isUnlimitedFree && conversionCredits == 0) "Open" else null,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          HeroRewardStatCard(
-            icon = Icons.Rounded.Layers,
-            label = "Batch Process",
-            value = "$documentCredits",
-            unit = "credits",
-            highlightBadge = if (isUnlimitedFree && documentCredits == 0) "Open" else null,
-            modifier = Modifier.weight(1f),
-          )
-          HeroRewardStatCard(
-            icon = Icons.Rounded.Schedule,
-            label = "24h Pro Pass",
-            value = if (isPassActive) "${passHoursRemaining}h" else if (isUnlimitedFree) "Open" else "0h",
-            unit = if (isPassActive) "active" else if (isUnlimitedFree) "launch" else "locked",
-            highlightBadge = "$unlockedThemeCount/${SketchColorTheme.entries.size} Themes • $unlockedFontCount Fonts",
-            modifier = Modifier.weight(1f),
-          )
-        }
-      }
+      Text(
+        text = "Watch a short ad to earn credits for your wallet.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
 
       if (!isOnline) {
         Row(
           modifier =
             Modifier.fillMaxWidth()
-              .clip(RoundedCornerShape(12.dp))
-              .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f))
+              .clip(RoundedCornerShape(10.dp))
+              .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f))
               .padding(horizontal = 12.dp, vertical = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -612,493 +599,134 @@ private fun RewardsDashboardHeroCard(
             modifier = Modifier.size(16.dp),
           )
           Text(
-            text = "Offline: core PDF tools work free offline; connect to internet to watch ads.",
+            text = "Connect to the internet to watch rewarded ads.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onErrorContainer,
           )
         }
-      } else if (!adReady) {
-        Row(
-          modifier =
-            Modifier.fillMaxWidth()
-              .clip(RoundedCornerShape(12.dp))
-              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-              .padding(horizontal = 12.dp, vertical = 6.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text =
-              if (adLoadState is AdLoadState.Loading) "Preparing rewarded video in background…"
-              else "Rewarded video preloading on demand",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-          )
-          TextButton(
-            onClick = onRetryLoadAd,
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-          ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Retry")
+      } else if (adLoadState !is AdLoadState.Ready && adLoadState !is AdLoadState.Idle) {
+        val statusMessage =
+          when (adLoadState) {
+            is AdLoadState.Loading -> "Loading rewarded advertisement..."
+            is AdLoadState.Unavailable -> adLoadState.reason
+            is AdLoadState.FailedToLoad -> adLoadState.message
+            is AdLoadState.ConsentPending ->
+              "Checking privacy consent before loading ads..."
+            is AdLoadState.ConfigInvalid -> adLoadState.reason
+            else -> ""
           }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun HeroRewardStatCard(
-  icon: ImageVector,
-  label: String,
-  value: String,
-  unit: String,
-  highlightBadge: String? = null,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.50f)),
-    modifier = modifier,
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-        modifier = Modifier.size(34.dp),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-          verticalAlignment = Alignment.Bottom,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Text(
-            text = value,
-            style = PocketNumericTextStyle.copy(
-              fontSize = MaterialTheme.typography.titleMedium.fontSize,
-              fontWeight = FontWeight.Bold,
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-          )
-          Text(
-            text = unit,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-        if (!highlightBadge.isNullOrBlank()) {
-          Text(
-            text = highlightBadge,
-            style = MaterialTheme.typography.labelSmall,
-            color = EmeraldSuccess,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun BatchActivationDashboardCard(
-  rewardType: RewardType,
-  balances: RewardBalances,
-  isUnlimitedFree: Boolean,
-  isOnline: Boolean,
-  adLoadState: AdLoadState,
-  adDisplayState: AdDisplayState,
-  isRecentlyTapped: Boolean,
-  reducedMotion: Boolean,
-  onWatchAd: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val identity = LocalPocketThemeIdentity.current
-  val icon =
-    when (rewardType) {
-      RewardType.BATCH_OCR -> Icons.Rounded.DocumentScanner
-      RewardType.BATCH_CONVERSION -> Icons.Rounded.FolderCopy
-      RewardType.BATCH_DOCUMENT -> Icons.Rounded.Layers
-      RewardType.ADVANCED_BATCH_PASS -> Icons.Rounded.AutoAwesome
-    }
-
-  val targetMax = if (rewardType == RewardType.ADVANCED_BATCH_PASS) 24 else 10
-  val currentUnits =
-    when (rewardType) {
-      RewardType.BATCH_OCR -> balances.batchOcrCredits
-      RewardType.BATCH_CONVERSION -> balances.batchConversionCredits
-      RewardType.BATCH_DOCUMENT -> balances.batchDocumentCredits
-      RewardType.ADVANCED_BATCH_PASS -> balances.remainingPassHours().toInt()
-    }
-  val isActivated = currentUnits > 0
-  val targetFraction = (currentUnits.toFloat() / targetMax.toFloat()).coerceIn(0f, 1f)
-  val animatedFraction by
-    animateFloatAsState(
-      targetValue = targetFraction,
-      animationSpec = tween(durationMillis = PocketMotionSpecs.duration(420, reducedMotion)),
-      label = "batch_activation_progress_${rewardType.id}",
-    )
-
-  val isShowingAdForThis =
-    adDisplayState is AdDisplayState.Showing && adDisplayState.rewardType == rewardType
-  val isJustGrantedThis =
-    adDisplayState is AdDisplayState.RewardGranted && adDisplayState.rewardType == rewardType
-  val watchButtonActionState =
-    when {
-      isJustGrantedThis -> AnimatedActionState.SUCCESS
-      isShowingAdForThis || isRecentlyTapped -> AnimatedActionState.LOADING
-      else -> AnimatedActionState.IDLE
-    }
-
-  val cardBorderColor by
-    animateColorAsState(
-      targetValue =
-        when {
-          isJustGrantedThis -> EmeraldSuccess
-          isRecentlyTapped || isShowingAdForThis -> MaterialTheme.colorScheme.primary
-          isActivated -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-          else -> identity.accentRimColor.copy(alpha = 0.55f)
-        },
-      animationSpec = tween(PocketMotionSpecs.duration(180, reducedMotion)),
-      label = "batch_card_border_${rewardType.id}",
-    )
-
-  Surface(
-    shape = identity.cardShape,
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
-    tonalElevation = if (isActivated) 3.dp else 1.5.dp,
-    border = BorderStroke(if (isActivated || isRecentlyTapped) 1.5.dp else 1.dp, cardBorderColor),
-    modifier = modifier.testTag("rc_earn_card_${rewardType.id}"),
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      // Card Header: Icon + Title + Activation Pill
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color =
-            if (isActivated) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-          modifier = Modifier.size(42.dp),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              imageVector = icon,
-              contentDescription = null,
-              tint =
-                if (isActivated) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSecondaryContainer,
-              modifier = Modifier.size(21.dp),
-            )
-          }
-        }
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            text = rewardType.shortLabel,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Text(
-            text = rewardType.title,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        Surface(
-          shape = RoundedCornerShape(999.dp),
-          color =
-            when {
-              isActivated -> EmeraldSuccess.copy(alpha = 0.16f)
-              isUnlimitedFree -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
-              else -> MaterialTheme.colorScheme.surfaceVariant
-            },
-        ) {
-          Text(
-            text =
-              when {
-                isActivated -> "Active"
-                isUnlimitedFree -> "Ready"
-                else -> "Inactive"
-              },
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color =
-              when {
-                isActivated -> EmeraldSuccess
-                isUnlimitedFree -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-              },
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-          )
-        }
-      }
-
-      Text(
-        text = rewardType.description,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-      )
-
-      // Batch Tool Activation Progress Gauge
-      Column(
-        modifier = Modifier.fillMaxWidth().testTag("rc_batch_progress_${rewardType.id}"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text =
-              if (rewardType == RewardType.ADVANCED_BATCH_PASS) "Pass Activation"
-              else "Batch Activation Charge",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Medium,
-          )
-          Text(
-            text =
-              if (rewardType == RewardType.ADVANCED_BATCH_PASS) {
-                "$currentUnits / ${targetMax}h"
-              } else {
-                "$currentUnits / $targetMax credits"
-              },
-            style = PocketNumericTextStyle.copy(
-              fontSize = MaterialTheme.typography.labelSmall.fontSize,
-              fontWeight = FontWeight.Bold,
-            ),
-            color = if (isActivated) EmeraldSuccess else MaterialTheme.colorScheme.primary,
-          )
-        }
-
-        Box(
-          modifier =
-            Modifier.fillMaxWidth()
-              .height(8.dp)
-              .clip(RoundedCornerShape(999.dp))
-              .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-          Box(
+        val showRetry =
+          adLoadState is AdLoadState.Unavailable ||
+            adLoadState is AdLoadState.FailedToLoad ||
+            adLoadState is AdLoadState.ConsentPending
+        if (statusMessage.isNotBlank()) {
+          Row(
             modifier =
-              Modifier.fillMaxWidth(fraction = animatedFraction.coerceAtLeast(if (isUnlimitedFree) 0.14f else 0.04f))
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(999.dp))
-                .background(
-                  Brush.horizontalGradient(
-                    colors =
-                      if (isActivated) {
-                        listOf(EmeraldSuccess, MaterialTheme.colorScheme.secondary)
-                      } else {
-                        listOf(
-                          MaterialTheme.colorScheme.primary,
-                          MaterialTheme.colorScheme.secondary,
-                        )
-                      }
-                  )
-                )
-          )
-        }
-      }
-
-      // Footer: Reward Grant Badge + Interactive Watch Ad Button with Visual Feedback
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Surface(
-            shape = RoundedCornerShape(identity.badgeRadius),
-            color = identity.badgeHighlightColor,
+              Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("rc_earn_credits_status_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Text(
-              text = "+${rewardType.unlockAmount} ${rewardType.unitLabel}",
-              style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = identity.onBadgeHighlightColor,
-              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              text = statusMessage,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f),
             )
+            if (showRetry) {
+              TextButton(
+                onClick = onRetryAdLoad,
+                modifier = Modifier.testTag("rc_earn_credits_retry_button"),
+              ) {
+                Text("Retry")
+              }
+            }
           }
-          Text(
-            text =
-              when {
-                !isOnline -> "Internet required"
-                adLoadState is AdLoadState.Ready -> "Video ready"
-                adLoadState is AdLoadState.Loading -> "Preloading video…"
-                else -> "Tap to claim"
-              },
-            style = MaterialTheme.typography.labelSmall,
-            color =
-              when {
-                !isOnline -> MaterialTheme.colorScheme.error
-                adLoadState is AdLoadState.Ready -> EmeraldSuccess
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-              },
-          )
         }
-
-        PocketActionButton(
-          enabled = isOnline,
-          onClick = onWatchAd,
-          text = if (isOnline) "Watch Ad" else "Offline",
-          loadingText = "Opening…",
-          successText = "Granted!",
-          actionState = watchButtonActionState,
-          idleIcon = if (isOnline) Icons.Rounded.PlayCircle else Icons.Rounded.WifiOff,
-          colors =
-            if (isJustGrantedThis) {
-              ButtonDefaults.buttonColors(
-                containerColor = EmeraldSuccess,
-                contentColor = Color.White,
-              )
-            } else {
-              ButtonDefaults.buttonColors()
-            },
-          modifier = Modifier.testTag("rc_watch_ad_button_${rewardType.id}"),
-        )
       }
+
+      PocketActionButton(
+        enabled = isOnline && !isShowingAd && !isLoading,
+        actionState = actionState,
+        onClick = onWatchAdClick,
+        text = if (isOnline) "Watch Ad" else "Offline",
+        loadingText = if (isShowingAd) "Opening Ad..." else "Loading Ad...",
+        successText = "+$creditsPerAd Added",
+        idleIcon = if (isOnline) Icons.Rounded.PlayCircle else Icons.Rounded.WifiOff,
+        modifier = Modifier.fillMaxWidth().testTag("rc_earn_credits_watch_ad_button"),
+      )
     }
   }
 }
 
 @Composable
-private fun OnlineQuotaDashboardRow(
-  quota: FeatureQuotaSnapshot,
-  icon: ImageVector,
-  isUnlimitedFree: Boolean,
-  reducedMotion: Boolean,
+private fun CreditFeatureCostRow(
+  feature: CreditFeature,
+  creditCost: Int,
 ) {
-  Column(
+  val icon =
+    when (feature) {
+      CreditFeature.ONLINE_OCR -> Icons.Rounded.DocumentScanner
+      CreditFeature.AI_SMART_SIGNATURE -> Icons.Rounded.AutoAwesome
+      CreditFeature.BATCH_OCR -> Icons.Rounded.CardGiftcard
+      CreditFeature.BATCH_CONVERT -> Icons.Rounded.FolderCopy
+      CreditFeature.BATCH_PROCESS -> Icons.Rounded.Layers
+    }
+
+  Row(
     modifier =
       Modifier.fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 12.dp)
-        .testTag("rc_daily_usage_${quota.feature.id}"),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+        .padding(horizontal = 16.dp, vertical = 14.dp)
+        .testTag("rc_feature_row_${feature.id}"),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Surface(
+      shape = RoundedCornerShape(10.dp),
+      color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+      modifier = Modifier.size(36.dp),
     ) {
-      Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-        modifier = Modifier.size(36.dp),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(
-          text = quota.feature.displayName,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-          text = quota.feature.subtitle,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
-      Surface(
-        shape = RoundedCornerShape(999.dp),
-        color =
-          if (isUnlimitedFree || quota.freeRemainingToday > 0) EmeraldSuccess.copy(alpha = 0.14f)
-          else MaterialTheme.colorScheme.errorContainer,
-      ) {
-        Text(
-          text = if (isUnlimitedFree) "Open" else "${quota.freeRemainingToday}/${quota.dailyLimit}",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.Bold,
-          color =
-            if (isUnlimitedFree || quota.freeRemainingToday > 0) EmeraldSuccess
-            else MaterialTheme.colorScheme.onErrorContainer,
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
         )
       }
     }
 
-    val animatedProgress by
-      animateFloatAsState(
-        targetValue =
-          if (isUnlimitedFree) 1f
-          else (quota.freeRemainingToday.toFloat() / quota.dailyLimit.toFloat()).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = PocketMotionSpecs.duration(340, reducedMotion)),
-        label = "quota_progress_${quota.feature.id}",
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = feature.displayName,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
       )
-    LinearProgressIndicator(
-      progress = { animatedProgress },
-      modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(4.dp)),
-    )
-    if (!isUnlimitedFree) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = quota.nextResetLabel,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-          text = "Saved: ${quota.savedCredits}",
-          style = MaterialTheme.typography.labelSmall,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.primary,
-        )
-      }
+      Text(
+        text = feature.subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    Surface(
+      shape = RoundedCornerShape(999.dp),
+      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+    ) {
+      Text(
+        text = "$creditCost credits",
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+      )
     }
   }
 }
@@ -1170,11 +798,12 @@ private fun ThemePreviewDashboardCard(
                 }
                 SketchColorTheme.BAUHAUS_PRINT -> {
                   drawCircle(
-                    brush = Brush.radialGradient(
-                      colors = listOf(theme.previewPrimary.copy(alpha = 0.14f), Color.Transparent),
-                      center = Offset(size.width * 0.88f, size.height * 0.18f),
-                      radius = 28.dp.toPx(),
-                    ),
+                    brush =
+                      Brush.radialGradient(
+                        colors = listOf(theme.previewPrimary.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.18f),
+                        radius = 28.dp.toPx(),
+                      ),
                     radius = 28.dp.toPx(),
                     center = Offset(size.width * 0.88f, size.height * 0.18f),
                   )
@@ -1189,33 +818,36 @@ private fun ThemePreviewDashboardCard(
                 }
                 SketchColorTheme.TERRACOTTA_ATELIER -> {
                   drawCircle(
-                    brush = Brush.radialGradient(
-                      colors = listOf(theme.previewPrimary.copy(alpha = 0.10f), Color.Transparent),
-                      center = Offset(size.width * 0.15f, size.height * 0.20f),
-                      radius = 26.dp.toPx(),
-                    ),
+                    brush =
+                      Brush.radialGradient(
+                        colors = listOf(theme.previewPrimary.copy(alpha = 0.10f), Color.Transparent),
+                        center = Offset(size.width * 0.15f, size.height * 0.20f),
+                        radius = 26.dp.toPx(),
+                      ),
                     radius = 26.dp.toPx(),
                     center = Offset(size.width * 0.15f, size.height * 0.20f),
                   )
                 }
                 SketchColorTheme.NOCTURNE_GOUACHE -> {
                   drawCircle(
-                    brush = Brush.radialGradient(
-                      colors = listOf(theme.previewPrimary.copy(alpha = 0.24f), Color.Transparent),
-                      center = Offset(size.width * 0.86f, size.height * 0.18f),
-                      radius = 30.dp.toPx(),
-                    ),
+                    brush =
+                      Brush.radialGradient(
+                        colors = listOf(theme.previewPrimary.copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(size.width * 0.86f, size.height * 0.18f),
+                        radius = 30.dp.toPx(),
+                      ),
                     radius = 30.dp.toPx(),
                     center = Offset(size.width * 0.86f, size.height * 0.18f),
                   )
                 }
                 SketchColorTheme.CYANOTYPE_STUDIO -> {
                   drawCircle(
-                    brush = Brush.radialGradient(
-                      colors = listOf(theme.previewPrimary.copy(alpha = 0.22f), Color.Transparent),
-                      center = Offset(size.width * 0.88f, size.height * 0.20f),
-                      radius = 30.dp.toPx(),
-                    ),
+                    brush =
+                      Brush.radialGradient(
+                        colors = listOf(theme.previewPrimary.copy(alpha = 0.22f), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.20f),
+                        radius = 30.dp.toPx(),
+                      ),
                     radius = 30.dp.toPx(),
                     center = Offset(size.width * 0.88f, size.height * 0.20f),
                   )
@@ -1242,16 +874,10 @@ private fun ThemePreviewDashboardCard(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
               Box(
-                modifier =
-                  Modifier.size(9.dp)
-                    .clip(CircleShape)
-                    .background(theme.previewSecondary)
+                modifier = Modifier.size(9.dp).clip(CircleShape).background(theme.previewSecondary)
               )
               Box(
-                modifier =
-                  Modifier.size(9.dp)
-                    .clip(CircleShape)
-                    .background(theme.previewTertiary)
+                modifier = Modifier.size(9.dp).clip(CircleShape).background(theme.previewTertiary)
               )
             }
           }
@@ -1341,9 +967,7 @@ private fun ThemePreviewDashboardCard(
 @Composable
 private fun FontSpecimenRow(
   font: AppFontStyle,
-  isUnlocked: Boolean,
   isActive: Boolean,
-  isOnline: Boolean,
   reducedMotion: Boolean,
   onClick: () -> Unit,
 ) {
@@ -1360,7 +984,7 @@ private fun FontSpecimenRow(
     modifier =
       Modifier.fillMaxWidth()
         .background(rowBg)
-        .clickable(enabled = isUnlocked || isOnline, onClick = onClick)
+        .clickable(onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 14.dp)
         .testTag("rc_font_card_${font.id}"),
     verticalAlignment = Alignment.CenterVertically,
@@ -1383,29 +1007,13 @@ private fun FontSpecimenRow(
       )
     }
 
-    AnimatedContent(
-      targetState = Pair(isUnlocked, isActive),
-      transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
-      label = "rc_font_action_${font.id}",
-    ) { (unlockedState, activeState) ->
-      if (unlockedState) {
-        PocketTonalActionButton(
-          enabled = !activeState,
-          onClick = onClick,
-          text = if (activeState) "Active" else "Apply",
-          idleIcon = Icons.Rounded.CheckCircle,
-          modifier = Modifier.testTag("rc_font_action_${font.id}"),
-        )
-      } else {
-        PocketOutlinedActionButton(
-          enabled = isOnline,
-          onClick = onClick,
-          text = "Unlock",
-          idleIcon = Icons.Rounded.Lock,
-          modifier = Modifier.testTag("rc_font_action_${font.id}"),
-        )
-      }
-    }
+    PocketTonalActionButton(
+      enabled = !isActive,
+      onClick = onClick,
+      text = if (isActive) "Active" else "Apply",
+      idleIcon = Icons.Rounded.CheckCircle,
+      modifier = Modifier.testTag("rc_font_action_${font.id}"),
+    )
   }
 }
 

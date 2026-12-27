@@ -33,6 +33,24 @@ val prodRewardedAdUnitId =
     ?: System.getenv("ADMOB_PROD_REWARDED_AD_UNIT_ID")?.trim()?.takeIf { it.isNotEmpty() }
     ?: ""
 
+val admobTestDeviceIds =
+  (project.findProperty("ADMOB_TEST_DEVICE_IDS")?.toString()?.trim())
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("ADMOB_TEST_DEVICE_IDS")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: ""
+
+val admobSsvBaseUrl =
+  ((project.findProperty("ADMOB_SSV_BASE_URL")?.toString()?.trim())
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("ADMOB_SSV_BASE_URL")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: "").trimEnd('/')
+
+if (admobSsvBaseUrl.isNotEmpty()) {
+  if (!admobSsvBaseUrl.startsWith("https://") || admobSsvBaseUrl.any { it.isWhitespace() }) {
+    throw GradleException("Safety check failed: ADMOB_SSV_BASE_URL must be a valid HTTPS URL.")
+  }
+}
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -41,10 +59,14 @@ android {
     applicationId = "com.egdarworks.pocketpdftools"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "8.0"
+    versionCode = 17
+    versionName = "17.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  androidResources {
+    localeFilters += "en"
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -68,13 +90,17 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
-      isShrinkResources = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+      ndk {
+        debugSymbolLevel = "FULL"
+      }
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
 
+      buildConfigField("String", "ADMOB_TEST_DEVICE_IDS", "\"\"")
       if (useProductionAds) {
         if (prodAdmobAppId.isBlank() || prodRewardedAdUnitId.isBlank()) {
           throw GradleException(
@@ -93,11 +119,13 @@ android {
         buildConfigField("boolean", "IS_AD_TEST_MODE", "false")
         buildConfigField("String", "ADMOB_APP_ID", "\"$prodAdmobAppId\"")
         buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$prodRewardedAdUnitId\"")
+        buildConfigField("String", "ADMOB_SSV_BASE_URL", "\"$admobSsvBaseUrl\"")
       } else {
         manifestPlaceholders["admobAppId"] = testAdmobAppId
         buildConfigField("boolean", "IS_AD_TEST_MODE", "true")
         buildConfigField("String", "ADMOB_APP_ID", "\"$testAdmobAppId\"")
         buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$testRewardedAdUnitId\"")
+        buildConfigField("String", "ADMOB_SSV_BASE_URL", "\"\"")
       }
     }
     debug {
@@ -105,17 +133,14 @@ android {
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
 
-      if (useProductionAds && prodAdmobAppId.isNotBlank() && prodRewardedAdUnitId.isNotBlank()) {
-        manifestPlaceholders["admobAppId"] = prodAdmobAppId
-        buildConfigField("boolean", "IS_AD_TEST_MODE", "false")
-        buildConfigField("String", "ADMOB_APP_ID", "\"$prodAdmobAppId\"")
-        buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$prodRewardedAdUnitId\"")
-      } else {
-        manifestPlaceholders["admobAppId"] = testAdmobAppId
-        buildConfigField("boolean", "IS_AD_TEST_MODE", "true")
-        buildConfigField("String", "ADMOB_APP_ID", "\"$testAdmobAppId\"")
-        buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$testRewardedAdUnitId\"")
-      }
+      // Safety isolation: development/debug builds ALWAYS use Google's official test ad units
+      // and never serve or generate impressions on live production AdMob units.
+      manifestPlaceholders["admobAppId"] = testAdmobAppId
+      buildConfigField("boolean", "IS_AD_TEST_MODE", "true")
+      buildConfigField("String", "ADMOB_APP_ID", "\"$testAdmobAppId\"")
+      buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"$testRewardedAdUnitId\"")
+      buildConfigField("String", "ADMOB_TEST_DEVICE_IDS", "\"$admobTestDeviceIds\"")
+      buildConfigField("String", "ADMOB_SSV_BASE_URL", "\"\"")
     }
   }
   compileOptions {
@@ -190,7 +215,7 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
+  debugImplementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   // implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -203,12 +228,14 @@ dependencies {
   // implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   // implementation(libs.firebase.firestore)
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  implementation(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
+  implementation(libs.play.services.auth)
   implementation(libs.firebase.appcheck.recaptcha)
   debugImplementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.messaging)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.kotlinx.serialization.json)
@@ -222,9 +249,11 @@ dependencies {
   implementation(libs.play.services.ads)
   implementation(libs.user.messaging.platform)
 
-  // Official Google Play In-App Updates API (Flexible & Immediate flows)
+  // Official Google Play In-App Updates & In-App Review APIs
   implementation(libs.play.app.update)
   implementation(libs.play.app.update.ktx)
+  implementation(libs.play.review)
+  implementation(libs.play.review.ktx)
 
   // Offline PDF manipulation & On-device ML Kit OCR
   implementation(libs.pdfbox.android)

@@ -121,7 +121,30 @@ class ConsentManager(context: Context) {
     return ConsentDecision(canRequestAds = canRequest, useNonPersonalizedOnly = useTestFallback)
   }
 
-  fun gatherConsent(activity: Activity, onConsentReadyToRequestAds: (Boolean) -> Unit) {
+  private val isGatheringConsent = java.util.concurrent.atomic.AtomicBoolean(false)
+  private var lastFailureAtEpochMs = 0L
+
+  fun gatherConsent(
+    activity: Activity,
+    forceRetry: Boolean = false,
+    onConsentBlockedOrFailed: ((String?) -> Unit)? = null,
+    onConsentReadyToRequestAds: (Boolean) -> Unit,
+  ) {
+    val now = System.currentTimeMillis()
+    if (
+      !forceRetry &&
+        !consentInformation.canRequestAds() &&
+        lastFailureAtEpochMs > 0L &&
+        (now - lastFailureAtEpochMs) < CONSENT_RETRY_COOLDOWN_MS
+    ) {
+      Log.i(TAG, "Skipping duplicate UMP consent check during cooldown window")
+      return
+    }
+    if (!isGatheringConsent.compareAndSet(false, true)) {
+      Log.i(TAG, "UMP consent update already in flight; ignoring duplicate call")
+      return
+    }
+
     var notifiedReady = false
     fun notifyOnce(useNpa: Boolean) {
       if (!notifiedReady) {
@@ -131,26 +154,39 @@ class ConsentManager(context: Context) {
     }
 
     val params = buildConsentRequestParameters()
+    Log.i(TAG, "UMP consent update requested (testMode=${AdConfig.isTestMode})")
 
     consentInformation.requestConsentInfoUpdate(
       activity,
       params,
       {
         UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { formError ->
+          isGatheringConsent.set(false)
           if (formError != null) {
+            lastFailureAtEpochMs = System.currentTimeMillis()
             Log.w(TAG, "UMP consent form error (${formError.errorCode}): ${formError.message}")
+          } else {
+            lastFailureAtEpochMs = 0L
           }
           val decision =
             syncConsentFormResult(
               consentInfo = consentInformation,
               formErrorMessage = formError?.message,
             )
+          Log.i(
+            TAG,
+            "UMP consent form resolved: status=${_uiState.value.status}, canRequestAds=${decision.canRequestAds}, npa=${decision.useNonPersonalizedOnly}, privacyRequired=${_uiState.value.isPrivacyOptionsRequired}",
+          )
           if (decision.canRequestAds) {
             notifyOnce(decision.useNonPersonalizedOnly)
+          } else {
+            onConsentBlockedOrFailed?.invoke(formError?.message ?: "Privacy consent is required.")
           }
         }
       },
       { requestError ->
+        isGatheringConsent.set(false)
+        lastFailureAtEpochMs = System.currentTimeMillis()
         Log.w(
           TAG,
           "UMP requestConsentInfoUpdate failed (${requestError.errorCode}): ${requestError.message}",
@@ -160,19 +196,30 @@ class ConsentManager(context: Context) {
             consentInfo = consentInformation,
             errorMessage = requestError.message,
           )
+        Log.i(
+          TAG,
+          "UMP consent update failure handled: status=${_uiState.value.status}, canRequestAds=${decision.canRequestAds}, npa=${decision.useNonPersonalizedOnly}",
+        )
         if (decision.canRequestAds) {
           notifyOnce(decision.useNonPersonalizedOnly)
+        } else {
+          onConsentBlockedOrFailed?.invoke(requestError.message)
         }
       },
     )
 
     if (consentInformation.canRequestAds()) {
+      syncConsentFormResult(consentInfo = consentInformation)
+      Log.i(TAG, "UMP consent already satisfied on cache; proceeding to initialize ads")
       notifyOnce(false)
     }
   }
 
   fun showPrivacyOptionsForm(activity: Activity, onComplete: (String?) -> Unit) {
     UserMessagingPlatform.showPrivacyOptionsForm(activity) { formError ->
+      if (formError != null) {
+        Log.w(TAG, "UMP privacy options form error (${formError.errorCode}): ${formError.message}")
+      }
       syncConsentFormResult(
         consentInfo = consentInformation,
         formErrorMessage = formError?.message,
@@ -183,5 +230,6 @@ class ConsentManager(context: Context) {
 
   companion object {
     private const val TAG = "ConsentManager"
+    private const val CONSENT_RETRY_COOLDOWN_MS = 30_000L
   }
 }

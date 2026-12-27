@@ -18,8 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.ads.AdLoadState
-import com.example.ads.FeatureQuotaSnapshot
-import com.example.ads.OnlineFeatureQuota
+import com.example.ads.CreditFeature
 import com.example.ads.RewardBalances
 import com.example.data.ManagedPdfEntity
 import com.example.pdf.AiFontMatchSuggestion
@@ -207,44 +206,36 @@ class MotionAndAnimationQaTest {
 
   @Test
   fun `RewardsCenterScreen animates cards cleanly without reward history section`() {
-    val quotas =
-      OnlineFeatureQuota.entries.map { feature ->
-        FeatureQuotaSnapshot(
-          feature = feature,
-          freeRemainingToday = 10,
-          dailyLimit = 10,
-          savedCredits = 5,
-          nextResetLabel = "Resets daily",
-        )
-      }
-
     composeTestRule.setContent {
       PocketPdfTheme {
         RewardsCenterScreen(
-          balances = RewardBalances(batchOcrCredits = 5),
-          dailyQuotas = quotas,
+          balances = RewardBalances(totalCredits = 200, welcomeCreditsGranted = true),
           adLoadState = AdLoadState.Ready,
           isOnline = true,
           activeTheme = SketchColorTheme.SUMI_INK,
           unlockedThemes = setOf(SketchColorTheme.SUMI_INK.id),
           activeFont = AppFontStyle.SKETCH_HAND,
-          unlockedFonts = setOf(AppFontStyle.SKETCH_HAND.id),
-          onRequestUnlock = {},
-          onRetryLoadAd = {},
+          onWatchAdForCredits = {},
           onSelectOrUnlockTheme = {},
-          onSelectOrUnlockFont = {},
+          onSelectFont = {},
         )
       }
     }
 
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("rewards_balance_hero_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_support_section").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("rc_wallet_section").assertIsDisplayed()
     composeTestRule
       .onNodeWithTag("rewards_center_screen_list")
-      .performScrollToNode(hasTestTag("rc_daily_usage_${quotas.first().feature.id}"))
-    composeTestRule.onNodeWithTag("rc_daily_usage_${quotas.first().feature.id}").assertIsDisplayed()
+      .performScrollToNode(hasTestTag("rc_earn_credits_section"))
+    composeTestRule.onNodeWithTag("rc_earn_credits_section").assertIsDisplayed()
+    composeTestRule
+      .onNodeWithTag("rewards_center_screen_list")
+      .performScrollToNode(hasTestTag("rc_feature_row_${CreditFeature.ONLINE_OCR.id}"))
+    composeTestRule.onNodeWithTag("rc_feature_row_${CreditFeature.ONLINE_OCR.id}").assertIsDisplayed()
     composeTestRule.onNodeWithTag("rc_history_toggle_button").assertDoesNotExist()
     composeTestRule.onNodeWithText("Reward History", substring = true).assertDoesNotExist()
+    composeTestRule.onNodeWithText("Ad Ready").assertDoesNotExist()
   }
 
   @Test

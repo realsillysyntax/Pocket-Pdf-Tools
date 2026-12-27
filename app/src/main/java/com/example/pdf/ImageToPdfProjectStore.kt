@@ -2,6 +2,7 @@ package com.example.pdf
 
 import android.content.Context
 import android.net.Uri
+import com.example.security.UriBoundaryValidator
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -81,13 +82,12 @@ class ImageToPdfProjectStore(private val context: Context) {
         val index = readIndexUnlocked().projects.toMutableList()
         val resolvedId = projectId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
         val projectDir = File(rootDir, resolvedId).apply { mkdirs() }
-        val canonicalDir = runCatching { projectDir.canonicalPath }.getOrDefault(projectDir.absolutePath)
         val now = System.currentTimeMillis()
         val existingCreatedAt = index.firstOrNull { it.projectId == resolvedId }?.createdAtMs ?: now
 
         val persistedItems =
           items.mapIndexedNotNull { idx, item ->
-            val persistedFile = copyImageIntoProjectDir(item.uri, projectDir, canonicalDir, item.id, idx)
+            val persistedFile = copyImageIntoProjectDir(item.uri, projectDir, item.id, idx)
               ?: return@mapIndexedNotNull null
             ImageProjectItemRecord(
               id = item.id,
@@ -119,7 +119,7 @@ class ImageToPdfProjectStore(private val context: Context) {
               ImageProjectSettingsRecord(
                 fileName = settings.fileName,
                 passwordEnabled = settings.passwordEnabled,
-                password = if (settings.passwordEnabled) settings.password else "",
+                password = "", // Never persist plaintext PDF passwords on disk
                 whiteMargins = settings.whiteMargins,
                 compression = settings.compression,
                 pageSize = settings.pageSize,
@@ -225,14 +225,25 @@ class ImageToPdfProjectStore(private val context: Context) {
   private fun copyImageIntoProjectDir(
     uri: Uri,
     projectDir: File,
-    canonicalDir: String,
     itemId: String,
     index: Int,
   ): File? {
-    if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+    val appCtx = context.applicationContext
+    UriBoundaryValidator.requireSafeUriOrAllowedInternalSubDir(
+      context = appCtx,
+      uri = uri,
+      allowedInternalDirs =
+        listOf(
+          projectDir,
+          File(appCtx.filesDir, "image_projects"),
+          File(appCtx.filesDir, "ocr_projects"),
+          File(appCtx.cacheDir, "studio_scans"),
+          File(appCtx.cacheDir, "scans"),
+        ),
+    )
+    if (uri.scheme.equals("file", ignoreCase = true) && !uri.path.isNullOrBlank()) {
       val src = File(uri.path!!)
-      val srcCanonical = runCatching { src.canonicalPath }.getOrDefault(src.absolutePath)
-      if (src.exists() && srcCanonical.startsWith(canonicalDir)) {
+      if (src.exists() && UriBoundaryValidator.isWithinDirectory(src, projectDir)) {
         return src
       }
     }
@@ -251,9 +262,23 @@ class ImageToPdfProjectStore(private val context: Context) {
 
   private fun readIndexUnlocked(): ImageProjectIndex {
     if (!indexFile.exists()) return ImageProjectIndex()
-    return runCatching {
-      json.decodeFromString(ImageProjectIndex.serializer(), indexFile.readText())
-    }.getOrDefault(ImageProjectIndex())
+    val decoded =
+      runCatching {
+        json.decodeFromString(ImageProjectIndex.serializer(), indexFile.readText())
+      }.getOrDefault(ImageProjectIndex())
+    if (decoded.projects.any { it.settings.password.isNotEmpty() }) {
+      val scrubbed =
+        ImageProjectIndex(
+          projects =
+            decoded.projects.map { rec ->
+              if (rec.settings.password.isEmpty()) rec
+              else rec.copy(settings = rec.settings.copy(password = ""))
+            }
+        )
+      runCatching { writeIndexUnlocked(scrubbed) }
+      return scrubbed
+    }
+    return decoded
   }
 
   private fun writeIndexUnlocked(index: ImageProjectIndex) {

@@ -19,6 +19,7 @@ import android.text.TextPaint
 import android.util.Log
 import com.example.data.ManagedPdfEntity
 import com.example.perf.PdfBoxInitializer
+import com.example.security.UriBoundaryValidator
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -135,6 +136,7 @@ class PdfEditorEngine(private val context: Context) {
     password: String? = null,
   ): EditSessionSource =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       runCatching {
         context.contentResolver.takePersistableUriPermission(
           uri,
@@ -306,6 +308,7 @@ class PdfEditorEngine(private val context: Context) {
 
   suspend fun stageImageToSession(sessionDir: File, uri: Uri): Pair<File, Float> =
     withContext(Dispatchers.IO) {
+      UriBoundaryValidator.requireExternalImportUri(context, uri)
       val assetsDir = File(sessionDir, "assets").apply { mkdirs() }
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       context.contentResolver.openInputStream(uri)?.use { input ->

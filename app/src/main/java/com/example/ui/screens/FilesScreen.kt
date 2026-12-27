@@ -70,7 +70,6 @@ import com.example.ui.components.PdfToolAction
 import com.example.ui.components.PocketEmptyStateCard
 import com.example.ui.components.PocketInlineSearchBar
 import com.example.ui.components.PocketStatusPill
-import com.example.ui.components.StorageAccessStatusSection
 import com.example.ui.components.ToolLauncherController
 import com.example.ui.components.sortPdfList
 import com.example.ui.theme.LocalAppStrings
@@ -108,7 +107,7 @@ fun FilesScreen(
   unreadNotificationCount: Int = 0,
   onOpenNotifications: (() -> Unit)? = null,
   storageAccessStatus: StorageAccessStatus? = null,
-  onRequestStorageAccess: (() -> Unit)? = null,
+  @Suppress("UNUSED_PARAMETER") onRequestStorageAccess: (() -> Unit)? = null,
   onSyncConnectedFolder: (() -> Unit)? = null,
   onToggleFavorite: ((ManagedPdfEntity) -> Unit)? = null,
   onConvertToPdf: ((ManagedPdfEntity) -> Unit)? = null,
@@ -412,18 +411,6 @@ fun FilesScreen(
             }
           }
         }
-        }
-      }
-
-      if (storageAccessStatus != null && !storageAccessStatus.hasStoragePermission && onRequestStorageAccess != null) {
-        item(key = "files_storage_access_prompt") {
-          SubtleEntranceBox(visible = hasEntered, delayMillis = 120) {
-            StorageAccessStatusSection(
-              status = storageAccessStatus,
-              onRequestStorageAccess = onRequestStorageAccess,
-              modifier = Modifier.testTag("files_storage_access_card"),
-            )
-          }
         }
       }
 

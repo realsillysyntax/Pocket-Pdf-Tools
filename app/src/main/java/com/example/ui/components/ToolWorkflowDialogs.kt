@@ -1,25 +1,31 @@
 package com.example.ui.components
 
 import android.net.Uri
+import com.example.security.PdfPasswordPolicy
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,8 +36,6 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DocumentScanner
@@ -48,22 +52,26 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.ViewDay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,16 +85,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
+import com.example.backup.BackupOperationProgress
+import com.example.backup.CloudAccountState
+import com.example.backup.CloudBackupSettings
 import com.example.data.ManagedPdfEntity
 import com.example.notifications.NotificationPermissionStatus
 import com.example.notifications.NotificationSettingGroup
 import com.example.notifications.NotificationSettingsState
 import com.example.pdf.CompressionQuality
+import com.example.pdf.PdfViewerReadingMode
 import com.example.storage.StorageAccessStatus
 import com.example.ui.theme.AppFontStyle
 import com.example.ui.theme.AppLanguage
@@ -104,11 +118,10 @@ import com.example.ui.theme.pocketPressScale
 import com.example.ui.theme.rememberAnimatedSelectionColor
 import com.example.ui.theme.rememberPrefersReducedMotion
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsAndLanguageDialog(
   @Suppress("UNUSED_PARAMETER") isDarkTheme: Boolean = true,
-  isOnline: Boolean,
+  @Suppress("UNUSED_PARAMETER") isOnline: Boolean,
   onSelectLanguage: (AppLanguage) -> Unit,
   @Suppress("UNUSED_PARAMETER") onToggleDarkMode: () -> Unit = {},
   onOpenPrivacy: () -> Unit,
@@ -122,32 +135,49 @@ fun SettingsAndLanguageDialog(
   onToggleNotificationSetting: (NotificationSettingGroup, Boolean) -> Unit = { _, _ -> },
   onRequestEnableNotifications: () -> Unit = {},
   onOpenAndroidNotificationSettings: () -> Unit = {},
-  storageAccessStatus: StorageAccessStatus? = null,
-  onRequestStorageAccess: () -> Unit = {},
+  @Suppress("UNUSED_PARAMETER") storageAccessStatus: StorageAccessStatus? = null,
+  @Suppress("UNUSED_PARAMETER") onRequestStorageAccess: () -> Unit = {},
   onOpenChangelog: (() -> Unit)? = null,
+  onOpenAbout: (() -> Unit)? = null,
+  onOpenCredits: (() -> Unit)? = null,
+  isDefaultPdfReader: Boolean = false,
+  onRequestDefaultPdfReader: (() -> Unit)? = null,
+  readingMode: PdfViewerReadingMode = PdfViewerReadingMode.PAGINATED_HORIZONTAL,
+  onSelectReadingMode: ((PdfViewerReadingMode) -> Unit)? = null,
+  onOpenCloudBackup: (() -> Unit)? = null,
+  cloudBackupBadge: String? = null,
+  cloudAccountState: CloudAccountState? = null,
+  cloudBackupSettings: CloudBackupSettings? = null,
+  cloudBackupProgress: BackupOperationProgress = BackupOperationProgress.Idle,
 ) {
   val strings = LocalAppStrings.current
   val currentLang = LocalAppLanguage.current
+  var selectedReadingMode by remember(readingMode) { mutableStateOf(readingMode) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    modifier = Modifier.testTag("settings_dialog"),
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+    modifier =
+      Modifier.fillMaxWidth()
+        .widthIn(max = 460.dp)
+        .padding(horizontal = 20.dp, vertical = 24.dp)
+        .testTag("settings_dialog"),
     title = {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Surface(
-          shape = RoundedCornerShape(12.dp),
+          shape = RoundedCornerShape(10.dp),
           color = MaterialTheme.colorScheme.primaryContainer,
-          modifier = Modifier.size(36.dp),
+          modifier = Modifier.size(34.dp),
         ) {
-          androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+          Box(contentAlignment = Alignment.Center) {
             Icon(
               imageVector = Icons.Rounded.Settings,
               contentDescription = null,
               tint = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.size(20.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
         }
@@ -161,226 +191,409 @@ fun SettingsAndLanguageDialog(
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        // Workspace Connectivity Pill
-        Surface(
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-          ) {
-            Icon(
-              imageVector = if (isOnline) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
-              contentDescription = null,
-              tint = if (isOnline) EmeraldSuccess else MaterialTheme.colorScheme.primary,
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Text(
-                text = if (isOnline) strings.onlineConnected else strings.offlineReady,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-              )
-              Text(
-                text = strings.offlineGuaranteedNote,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+        // Permanent top section: Account & Cloud Backup (always accessible, never required)
+        if (onOpenCloudBackup != null) {
+          val isSignedIn = cloudAccountState is CloudAccountState.SignedIn
+          val signedInEmail = (cloudAccountState as? CloudAccountState.SignedIn)?.email
+          val hasVerifiedBackup =
+            isSignedIn &&
+              cloudBackupSettings?.lastBackupAtMs != null &&
+              cloudBackupSettings.lastBackupError.isNullOrBlank()
+          val subtitleText =
+            if (isSignedIn && cloudBackupSettings != null) {
+              val statusLine =
+                resolveCloudBackupStatusLabel(
+                  accountState = cloudAccountState,
+                  settings = cloudBackupSettings,
+                  progress = cloudBackupProgress,
+                  isOnline = isOnline,
+                )
+              val dateLine = formatCloudBackupTimestamp(cloudBackupSettings.lastBackupAtMs)
+              "${signedInEmail.orEmpty()}\nLast backup: $dateLine · $statusLine"
+            } else {
+              "Connect your Google Account to protect and restore your documents."
             }
-          }
-        }
-
-        // Language Selection
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Translate,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(18.dp),
-            )
-            Text(
-              text = strings.language,
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          Column(
+            modifier = Modifier.fillMaxWidth().testTag("settings_cloud_backup_section"),
             verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            AppLanguage.entries.forEach { lang ->
-              val selected = lang == currentLang
-              FilterChip(
-                selected = selected,
-                onClick = { onSelectLanguage(lang) },
-                leadingIcon =
-                  if (selected) {
-                    {
-                      Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+            SettingsSectionLabel(text = "ACCOUNT & CLOUD BACKUP")
+            Surface(
+              onClick = {
+                onDismiss()
+                onOpenCloudBackup()
+              },
+              shape = RoundedCornerShape(14.dp),
+              color =
+                if (hasVerifiedBackup) EmeraldSuccess.copy(alpha = 0.08f)
+                else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
+              border =
+                BorderStroke(
+                  1.dp,
+                  if (hasVerifiedBackup) EmeraldSuccess.copy(alpha = 0.38f)
+                  else MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                ),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_cloud_backup_button"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color =
+                    if (hasVerifiedBackup) EmeraldSuccess.copy(alpha = 0.16f)
+                    else MaterialTheme.colorScheme.primaryContainer,
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = if (hasVerifiedBackup) Icons.Filled.CloudDone else Icons.Rounded.Cloud,
+                      contentDescription = null,
+                      tint = if (hasVerifiedBackup) EmeraldSuccess else MaterialTheme.colorScheme.onPrimaryContainer,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                Column(
+                  modifier = Modifier.weight(1f),
+                  verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Text(
+                      text = "Account & Cloud Backup",
+                      style = MaterialTheme.typography.bodyMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!cloudBackupBadge.isNullOrBlank()) {
+                      Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color =
+                          if (isSignedIn) EmeraldSuccess.copy(alpha = 0.16f)
+                          else MaterialTheme.colorScheme.surfaceContainerHighest,
+                      ) {
+                        Text(
+                          text = cloudBackupBadge,
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = if (isSignedIn) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                      }
+                    }
+                  }
+                  Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("settings_cloud_backup_status"),
+                  )
+                }
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                  contentDescription = "Manage Account & Cloud Backup",
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+          }
+        }
+
+        // Language
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          SettingsSectionLabel(text = strings.language.uppercase())
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              val languageRows = AppLanguage.entries.chunked(2)
+              languageRows.forEachIndexed { rowIndex, rowLanguages ->
+                if (rowIndex > 0) {
+                  HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                  )
+                }
+                Row(
+                  modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                ) {
+                  rowLanguages.forEachIndexed { colIndex, lang ->
+                    if (colIndex > 0) {
+                      Box(
+                        modifier =
+                          Modifier.fillMaxHeight()
+                            .width(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
                       )
                     }
-                  } else null,
-                label = { Text("${lang.shortTag} • ${lang.nativeName}") },
-                colors =
-                  FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                  ),
-                modifier = Modifier.testTag("lang_chip_${lang.code}"),
-              )
+                    val selected = lang == currentLang
+                    Row(
+                      modifier =
+                        Modifier.weight(1f)
+                          .heightIn(min = 48.dp)
+                          .background(
+                            if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.58f)
+                            else androidx.compose.ui.graphics.Color.Transparent
+                          )
+                          .clickable { onSelectLanguage(lang) }
+                          .padding(horizontal = 14.dp, vertical = 10.dp)
+                          .testTag("lang_chip_${lang.code}"),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                      Text(
+                        text = lang.nativeName.substringBefore(" ("),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color =
+                          if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                          else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                      )
+                      if (selected) {
+                        Icon(
+                          imageVector = Icons.Filled.Check,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.size(16.dp),
+                        )
+                      }
+                    }
+                  }
+                  if (rowLanguages.size == 1) {
+                    Box(
+                      modifier =
+                        Modifier.fillMaxHeight()
+                          .width(1.dp)
+                          .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                    )
+                    Spacer(Modifier.weight(1f))
+                  }
+                }
+              }
             }
           }
         }
 
-        // Clean Grouped App & Privacy Actions
-        Surface(
-          shape = RoundedCornerShape(16.dp),
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        // Reading Mode Settings
+        Column(
+          modifier = Modifier.fillMaxWidth().testTag("settings_reading_mode_section"),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-          Column(modifier = Modifier.fillMaxWidth()) {
-            SettingsActionRow(
-              icon = Icons.Rounded.CardGiftcard,
-              title = "Rewards Center",
-              subtitle = "Usage status, styles & bonus credits",
-              tag = "settings_rewards_button",
-              onClick = {
-                onDismiss()
-                onOpenRewardCenter()
-              },
-            )
-            if (onCheckForUpdates != null) {
-              HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                modifier = Modifier.padding(horizontal = 14.dp),
-              )
-              SettingsActionRow(
-                icon = Icons.Rounded.SystemUpdate,
-                title = "Check for Updates",
-                subtitle = "Google Play store version check",
-                tag = "settings_check_updates_button",
+          SettingsSectionLabel(text = "Reading Mode Settings")
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth().selectableGroup()) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "Current Mode",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                  shape = RoundedCornerShape(999.dp),
+                  color = MaterialTheme.colorScheme.primaryContainer,
+                  modifier = Modifier.testTag("settings_reading_mode_current"),
+                ) {
+                  Text(
+                    text = selectedReadingMode.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+              }
+              SettingsRowDivider()
+              SettingsReadingModeOptionRow(
+                icon = Icons.Rounded.ViewDay,
+                title = "Vertical Scroll",
+                subtitle = "Continuous vertical PDF page scrolling",
+                selected = selectedReadingMode == PdfViewerReadingMode.CONTINUOUS_VERTICAL,
                 onClick = {
-                  onDismiss()
-                  onCheckForUpdates()
+                  selectedReadingMode = PdfViewerReadingMode.CONTINUOUS_VERTICAL
+                  onSelectReadingMode?.invoke(PdfViewerReadingMode.CONTINUOUS_VERTICAL)
                 },
+                modifier = Modifier.testTag("settings_reading_mode_vertical"),
+              )
+              SettingsRowDivider()
+              SettingsReadingModeOptionRow(
+                icon = Icons.Rounded.Swipe,
+                title = "Horizontal Swipe",
+                subtitle = "Page-by-page horizontal navigation",
+                selected = selectedReadingMode == PdfViewerReadingMode.PAGINATED_HORIZONTAL,
+                onClick = {
+                  selectedReadingMode = PdfViewerReadingMode.PAGINATED_HORIZONTAL
+                  onSelectReadingMode?.invoke(PdfViewerReadingMode.PAGINATED_HORIZONTAL)
+                },
+                modifier = Modifier.testTag("settings_reading_mode_horizontal"),
               )
             }
-            if (onOpenChangelog != null) {
-              HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                modifier = Modifier.padding(horizontal = 14.dp),
-              )
-              SettingsActionRow(
-                icon = Icons.Rounded.AutoAwesome,
-                title = "What's New & Changelog",
-                subtitle = "Version ${BuildConfig.VERSION_NAME} • Release history",
-                tag = "settings_changelog_button",
-                onClick = {
-                  onDismiss()
-                  onOpenChangelog()
-                },
-              )
-            }
-            if (onOpenNotificationCenter != null) {
-              HorizontalDivider(
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                modifier = Modifier.padding(horizontal = 14.dp),
-              )
-              SettingsActionRow(
-                icon = Icons.Rounded.NotificationsActive,
-                title = "Notification Center",
-                subtitle =
-                  if (unreadNotificationCount > 0) "$unreadNotificationCount unread update${if (unreadNotificationCount == 1) "" else "s"}"
-                  else "View PDF tasks, exports, updates & rewards",
-                tag = "settings_notifications_button",
-                onClick = {
-                  onDismiss()
-                  onOpenNotificationCenter()
-                },
-              )
-            }
-            HorizontalDivider(
-              color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-              modifier = Modifier.padding(horizontal = 14.dp),
-            )
-            SettingsActionRow(
-              icon = Icons.Rounded.PrivacyTip,
-              title = "Privacy & Ad Consent",
-              subtitle = "Data notice & privacy preferences",
-              tag = "settings_privacy_button",
-              onClick = {
-                onDismiss()
-                onOpenPrivacy()
-              },
-            )
           }
         }
 
-        if (notificationSettings != null && notificationPermissionStatus != null) {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.NotificationsActive,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
+        // General Actions
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          SettingsSectionLabel(text = "GENERAL")
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+          ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+              SettingsActionRow(
+                icon = Icons.Rounded.CardGiftcard,
+                title = "Rewards Center",
+                tag = "settings_rewards_button",
+                onClick = {
+                  onDismiss()
+                  onOpenRewardCenter()
+                },
               )
-              Text(
-                text = "Notification Preferences",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+              if (onOpenNotificationCenter != null) {
+                SettingsRowDivider()
+                SettingsActionRow(
+                  icon = Icons.Rounded.NotificationsActive,
+                  title = "Notification Center",
+                  trailingBadge = if (unreadNotificationCount > 0) unreadNotificationCount.toString() else null,
+                  tag = "settings_notifications_button",
+                  onClick = {
+                    onDismiss()
+                    onOpenNotificationCenter()
+                  },
+                )
+              }
+              if (onRequestDefaultPdfReader != null) {
+                SettingsRowDivider()
+                SettingsActionRow(
+                  icon = Icons.Filled.PictureAsPdf,
+                  title = "Default PDF Reader",
+                  trailingBadge = if (isDefaultPdfReader) "Default" else "Set Up",
+                  tag = "settings_default_pdf_button",
+                  onClick = {
+                    onDismiss()
+                    onRequestDefaultPdfReader()
+                  },
+                )
+              }
+              if (onCheckForUpdates != null) {
+                SettingsRowDivider()
+                SettingsActionRow(
+                  icon = Icons.Rounded.SystemUpdate,
+                  title = "Check for Updates",
+                  tag = "settings_check_updates_button",
+                  onClick = {
+                    onDismiss()
+                    onCheckForUpdates()
+                  },
+                )
+              }
+              if (onOpenChangelog != null) {
+                SettingsRowDivider()
+                SettingsActionRow(
+                  icon = Icons.Rounded.AutoAwesome,
+                  title = "What's New & Changelog",
+                  trailingBadge = "v${BuildConfig.VERSION_NAME}",
+                  tag = "settings_changelog_button",
+                  onClick = {
+                    onDismiss()
+                    onOpenChangelog()
+                  },
+                )
+              }
+              SettingsRowDivider()
+              SettingsActionRow(
+                icon = Icons.Rounded.PrivacyTip,
+                title = "Privacy & Ad Consent",
+                tag = "settings_privacy_button",
+                onClick = {
+                  onDismiss()
+                  onOpenPrivacy()
+                },
               )
             }
+          }
+        }
+
+        // Notifications
+        if (notificationSettings != null && notificationPermissionStatus != null) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SettingsSectionLabel(text = "NOTIFICATIONS")
             NotificationSettingsSection(
               settings = notificationSettings,
               permissionStatus = notificationPermissionStatus,
               onToggleSetting = onToggleNotificationSetting,
               onRequestEnablePermission = onRequestEnableNotifications,
               onOpenAndroidSettings = onOpenAndroidNotificationSettings,
+              compact = true,
             )
           }
         }
 
-        if (storageAccessStatus != null) {
-          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+        // About & Credits
+        if (onOpenAbout != null || onOpenCredits != null) {
+          Column(
+            modifier = Modifier.fillMaxWidth().testTag("settings_about_section"),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            SettingsSectionLabel(text = "ABOUT")
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
             ) {
-              Icon(
-                imageVector = Icons.Filled.FileOpen,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = "Storage & File Access",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-              )
+              Column(modifier = Modifier.fillMaxWidth()) {
+                if (onOpenAbout != null) {
+                  SettingsActionRow(
+                    icon = Icons.Rounded.Info,
+                    title = "About Pocket PDF",
+                    tag = "settings_about_button",
+                    onClick = {
+                      onDismiss()
+                      onOpenAbout()
+                    },
+                  )
+                }
+                if (onOpenAbout != null && onOpenCredits != null) {
+                  SettingsRowDivider()
+                }
+                if (onOpenCredits != null) {
+                  SettingsActionRow(
+                    icon = Icons.Rounded.Favorite,
+                    title = "Credits & Special Thanks",
+                    tag = "settings_credits_button",
+                    onClick = {
+                      onDismiss()
+                      onOpenCredits()
+                    },
+                  )
+                }
+              }
             }
-            StorageAccessStatusSection(
-              status = storageAccessStatus,
-              onRequestStorageAccess = {
-                onDismiss()
-                onRequestStorageAccess()
-              },
-            )
           }
         }
       }
@@ -397,11 +610,91 @@ fun SettingsAndLanguageDialog(
 }
 
 @Composable
-private fun SettingsActionRow(
+private fun SettingsSectionLabel(text: String) {
+  Text(
+    text = text,
+    style = MaterialTheme.typography.labelMedium,
+    fontWeight = FontWeight.Bold,
+    color = MaterialTheme.colorScheme.primary,
+    modifier = Modifier.padding(horizontal = 4.dp),
+  )
+}
+
+@Composable
+private fun SettingsReadingModeOptionRow(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   title: String,
   subtitle: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .heightIn(min = 56.dp)
+        .background(
+          if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.34f)
+          else androidx.compose.ui.graphics.Color.Transparent
+        )
+        .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+        .padding(horizontal = 14.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(9.dp),
+      color =
+        if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+      modifier = Modifier.size(34.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint =
+            if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+    }
+    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyMedium,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    RadioButton(
+      selected = selected,
+      onClick = null,
+    )
+  }
+}
+
+@Composable
+private fun SettingsRowDivider() {
+  HorizontalDivider(
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+    modifier = Modifier.padding(horizontal = 14.dp),
+  )
+}
+
+@Composable
+private fun SettingsActionRow(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
   tag: String,
+  trailingBadge: String? = null,
   onClick: () -> Unit,
 ) {
   val reducedMotion = rememberPrefersReducedMotion()
@@ -409,48 +702,59 @@ private fun SettingsActionRow(
   Row(
     modifier =
       Modifier.fillMaxWidth()
+        .heightIn(min = 48.dp)
         .pocketPressScale(rowInteraction, reducedMotion = reducedMotion)
-        .clickable(interactionSource = rowInteraction, indication = null, onClick = onClick)
-        .padding(horizontal = 14.dp, vertical = 12.dp)
+        .clickable(
+          interactionSource = rowInteraction,
+          indication = androidx.compose.material3.ripple(),
+          onClick = onClick,
+        )
+        .padding(horizontal = 14.dp, vertical = 10.dp)
         .testTag(tag),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Surface(
-      shape = RoundedCornerShape(10.dp),
+      shape = RoundedCornerShape(9.dp),
       color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-      modifier = Modifier.size(36.dp),
+      modifier = Modifier.size(32.dp),
     ) {
-      androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+      Box(contentAlignment = Alignment.Center) {
         Icon(
           imageVector = icon,
           contentDescription = null,
           tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(18.dp),
+          modifier = Modifier.size(17.dp),
         )
       }
     }
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-      Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+    Text(
+      text = title,
+      style = MaterialTheme.typography.bodyMedium,
+      fontWeight = FontWeight.Medium,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
+    if (!trailingBadge.isNullOrBlank()) {
+      Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
+      ) {
+        Text(
+          text = trailingBadge,
+          style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+      }
     }
     Icon(
       imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
       contentDescription = null,
       tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.size(20.dp),
+      modifier = Modifier.size(18.dp),
     )
   }
 }
@@ -789,6 +1093,13 @@ fun PdfPasswordDialog(
 ) {
   val strings = LocalAppStrings.current
   var password by remember { mutableStateOf("") }
+  val lockValidation =
+    remember(isLockMode, password) {
+      if (isLockMode) PdfPasswordPolicy.validateNewLockPassword(password)
+      else PdfPasswordPolicy.ValidationResult.Valid
+    }
+  val isPwdError =
+    isLockMode && password.isNotEmpty() && lockValidation is PdfPasswordPolicy.ValidationResult.Invalid
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -812,7 +1123,20 @@ fun PdfPasswordDialog(
         OutlinedTextField(
           value = password,
           onValueChange = { password = it },
-          label = { Text(strings.passwordHint) },
+          label = { Text(if (isLockMode) strings.passwordHint else strings.enterPassword) },
+          isError = isPwdError,
+          supportingText =
+            if (isLockMode) {
+              {
+                val hint =
+                  if (lockValidation is PdfPasswordPolicy.ValidationResult.Invalid && password.isNotEmpty()) {
+                    lockValidation.reason
+                  } else {
+                    "AES-256 encryption: use 8+ characters with mixed types."
+                  }
+                Text(hint)
+              }
+            } else null,
           singleLine = true,
           visualTransformation = PasswordVisualTransformation(),
           modifier = Modifier.fillMaxWidth().testTag("pdf_password_input"),
@@ -821,8 +1145,10 @@ fun PdfPasswordDialog(
     },
     confirmButton = {
       PocketActionButton(
-        enabled = password.trim().length >= 3,
-        onClick = { onConfirmPassword(password.trim()) },
+        enabled =
+          if (isLockMode) lockValidation is PdfPasswordPolicy.ValidationResult.Valid
+          else password.isNotEmpty(),
+        onClick = { onConfirmPassword(password) },
         text = if (isLockMode) strings.confirmLock else strings.confirmUnlock,
         idleIcon = if (isLockMode) Icons.Filled.Lock else Icons.Filled.LockOpen,
         modifier = Modifier.testTag("pdf_password_confirm"),

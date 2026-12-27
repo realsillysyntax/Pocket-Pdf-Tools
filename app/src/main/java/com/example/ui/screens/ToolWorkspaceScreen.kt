@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.graphics.Bitmap
 import android.net.Uri
+import com.example.security.PdfPasswordPolicy
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -485,16 +486,46 @@ fun ToolWorkspaceScreen(
               DedicatedWorkspaceMode.LOCK,
               DedicatedWorkspaceMode.UNLOCK -> {
                 val isLock = mode == DedicatedWorkspaceMode.LOCK
+                val lockValidation =
+                  remember(isLock, password) {
+                    if (isLock) PdfPasswordPolicy.validateNewLockPassword(password)
+                    else PdfPasswordPolicy.ValidationResult.Valid
+                  }
+                val isPwdError =
+                  isLock &&
+                    password.isNotEmpty() &&
+                    lockValidation is PdfPasswordPolicy.ValidationResult.Invalid
                 OutlinedTextField(
                   value = password,
                   onValueChange = { password = it },
-                  label = { Text(if (isLock) "Set Password (min 3 chars)" else "Enter PDF Password") },
+                  label = {
+                    Text(
+                      if (isLock) "Set AES-256 Password (min ${PdfPasswordPolicy.MIN_LENGTH} chars)"
+                      else "Enter PDF Password"
+                    )
+                  },
+                  isError = isPwdError,
+                  supportingText =
+                    if (isLock) {
+                      {
+                        val msg =
+                          if (lockValidation is PdfPasswordPolicy.ValidationResult.Invalid && password.isNotEmpty()) {
+                            lockValidation.reason
+                          } else {
+                            "AES-256 encryption: use 8+ chars with mixed letters, numbers, or symbols."
+                          }
+                        Text(msg)
+                      }
+                    } else null,
                   visualTransformation = PasswordVisualTransformation(),
                   singleLine = true,
                   modifier = Modifier.fillMaxWidth().testTag("workspace_password_input"),
                 )
+                val passwordReady =
+                  if (isLock) lockValidation is PdfPasswordPolicy.ValidationResult.Valid
+                  else password.isNotEmpty()
                 PocketActionButton(
-                  enabled = primaryFile != null && password.trim().length >= 3,
+                  enabled = primaryFile != null && passwordReady,
                   onClick = {
                     val file = primaryFile ?: return@PocketActionButton
                     scope.launch {

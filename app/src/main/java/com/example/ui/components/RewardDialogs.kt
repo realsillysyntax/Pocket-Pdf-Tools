@@ -153,118 +153,126 @@ fun RewardConfirmationDialog(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Surface(
-          shape = MaterialTheme.shapes.small,
-          color = MaterialTheme.colorScheme.surfaceVariant,
-          border = BorderStroke(1.4.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-          AnimatedContent(
-            targetState = Pair(isOnline, adLoadState),
-            transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
-            label = "reward_ad_status",
-          ) { (online, loadState) ->
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              if (!online) {
-                Icon(
-                  Icons.Filled.WifiOff,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.error,
-                  modifier = Modifier.size(18.dp),
-                )
-                Text(
-                  text = "Internet connection required to claim rewards. Connect to Wi-Fi or mobile data first.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.error,
-                )
-              } else {
-                when (loadState) {
-                is AdLoadState.Ready -> {
+        if (!isOnline || adLoadState !is AdLoadState.Ready) {
+          Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.4.dp, MaterialTheme.colorScheme.outlineVariant),
+          ) {
+            AnimatedContent(
+              targetState = Pair(isOnline, adLoadState),
+              transitionSpec = { PocketMotionSpecs.contentSwapTransform(reducedMotion) },
+              label = "reward_ad_status",
+            ) { (online, loadState) ->
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                if (!online) {
                   Icon(
-                    Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    tint = EmeraldSuccess,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "Rewarded video ready",
-                    style = MaterialTheme.typography.bodySmall,
-                  )
-                }
-                is AdLoadState.Loading -> {
-                  CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                  Text("Loading advertisement...", style = MaterialTheme.typography.bodySmall)
-                }
-                is AdLoadState.FailedToLoad -> {
-                  Icon(
-                    Icons.Filled.WarningAmber,
-                    contentDescription = null,
-                    tint = AmberWarning,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = loadState.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                  )
-                  TextButton(
-                    onClick = onRetryLoad,
-                    modifier = Modifier.testTag("dialog_retry_ad_button"),
-                  ) {
-                    Text("Retry")
-                  }
-                }
-                is AdLoadState.Unavailable -> {
-                  Icon(
-                    Icons.Filled.Info,
-                    contentDescription = null,
-                    tint = AmberWarning,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = loadState.reason,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.weight(1f),
-                  )
-                  TextButton(
-                    onClick = onRetryLoad,
-                    modifier = Modifier.testTag("dialog_retry_ad_button"),
-                  ) {
-                    Text("Retry")
-                  }
-                }
-                is AdLoadState.ConsentPending -> {
-                  Icon(
-                    Icons.Filled.PrivacyTip,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                  )
-                  Text(
-                    text = "Waiting for privacy consent check. You can continue using all free PDF tools.",
-                    style = MaterialTheme.typography.bodySmall,
-                  )
-                }
-                is AdLoadState.ConfigInvalid -> {
-                  Icon(
-                    Icons.Filled.WarningAmber,
+                    Icons.Filled.WifiOff,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(18.dp),
                   )
                   Text(
-                    text = loadState.reason,
+                    text = "Internet connection required to claim rewards. Connect to Wi-Fi or mobile data first.",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
                   )
-                }
-                is AdLoadState.Idle -> {
-                  Text("Preparing rewarded advertisement...", style = MaterialTheme.typography.bodySmall)
+                } else {
+                  when (loadState) {
+                    is AdLoadState.Ready -> Unit
+                    is AdLoadState.Loading -> {
+                      CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                      Text("Loading advertisement...", style = MaterialTheme.typography.bodySmall)
+                    }
+                    is AdLoadState.FailedToLoad -> {
+                      Icon(
+                        Icons.Filled.WarningAmber,
+                        contentDescription = null,
+                        tint = AmberWarning,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Text(
+                        text = loadState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                      )
+                      TextButton(
+                        onClick = onRetryLoad,
+                        modifier = Modifier.testTag("dialog_retry_ad_button"),
+                      ) {
+                        Text("Retry")
+                      }
+                    }
+                    is AdLoadState.Unavailable -> {
+                      Icon(
+                        Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = AmberWarning,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Text(
+                        text = loadState.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                      )
+                      TextButton(
+                        onClick = onRetryLoad,
+                        modifier = Modifier.testTag("dialog_retry_ad_button"),
+                      ) {
+                        Text("Retry")
+                      }
+                    }
+                    is AdLoadState.ConsentPending -> {
+                      Icon(
+                        Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Text(
+                        text = "Checking privacy consent before loading ads...",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                      )
+                      TextButton(
+                        onClick = onRetryLoad,
+                        modifier = Modifier.testTag("dialog_retry_ad_button"),
+                      ) {
+                        Text("Retry")
+                      }
+                    }
+                    is AdLoadState.ConfigInvalid -> {
+                      Icon(
+                        Icons.Filled.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                      )
+                      Text(
+                        text = loadState.reason,
+                        style = MaterialTheme.typography.bodySmall,
+                      )
+                    }
+                    is AdLoadState.Idle -> {
+                      Text(
+                        text = "Preparing rewarded advertisement...",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                      )
+                      TextButton(
+                        onClick = onRetryLoad,
+                        modifier = Modifier.testTag("dialog_retry_ad_button"),
+                      ) {
+                        Text("Retry")
+                      }
+                    }
+                  }
                 }
               }
-            }
             }
           }
         }
@@ -277,13 +285,19 @@ fun RewardConfirmationDialog(
       }
     },
     confirmButton = {
+      val buttonText =
+        if (adLoadState is AdLoadState.FailedToLoad || adLoadState is AdLoadState.Unavailable) {
+          "Retry Ad"
+        } else {
+          "Watch"
+        }
       PocketActionButton(
-        onClick = onConfirm,
-        enabled = isOnline && isAdReady && !isLoading,
+        onClick = if (isAdReady) onConfirm else onRetryLoad,
+        enabled = isOnline && !isLoading && adLoadState !is AdLoadState.ConfigInvalid,
         actionState = if (isLoading) AnimatedActionState.LOADING else AnimatedActionState.IDLE,
-        text = "Watch",
+        text = buttonText,
         loadingText = "Loading...",
-        idleIcon = Icons.Filled.PlayCircle,
+        idleIcon = if (isAdReady) Icons.Filled.PlayCircle else Icons.Filled.Refresh,
         modifier = Modifier.testTag("watch_advertisement_button"),
       )
     },
@@ -513,24 +527,24 @@ fun PrivacyDisclosureDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         Text(
-          text = "Offline-First Document Privacy",
+          text = "Document Processing & Optional Cloud AI",
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.Bold,
         )
         Text(
           text =
-            "Pocket PDF Tools (Egdar Works) processes all PDFs, scanned images, annotations, page edits, and OCR text locally on your device. Document contents, filenames, and extracted text are NEVER sent to advertising services.",
+            "Pocket PDF Tools (Egdar Works) processes PDF viewing, editing, merging, splitting, Office conversion, signatures, and offline English ML Kit OCR locally on your device. When you explicitly choose optional online AI features (online multilingual OCR, AI signature placement analysis, or AI font matching), only the selected page image or cropped text snippet is sent over HTTPS via Firebase AI Logic (Gemini), protected by Firebase App Check. Document contents are NEVER sent to advertising services.",
           style = MaterialTheme.typography.bodySmall,
         )
 
         Text(
-          text = "Advertising SDK & Consent (Google AdMob + UMP)",
+          text = "Advertising & Notifications (AdMob, UMP & FCM)",
           style = MaterialTheme.typography.titleSmall,
           fontWeight = FontWeight.Bold,
         )
         Text(
           text =
-            "Google Mobile Ads SDK may process your Advertising ID, approximate IP-based location, and ad interaction diagnostics when online, governed by your GDPR (EEA/UK) and CCPA / US State privacy consent via Google's User Messaging Platform (UMP).",
+            "Google Mobile Ads SDK may process your Advertising ID, approximate IP-based location, and ad diagnostics when online, governed by your GDPR/CCPA consent in Google UMP. Firebase Cloud Messaging (FCM) delivers optional update announcements without saving raw device push tokens in app storage.",
           style = MaterialTheme.typography.bodySmall,
         )
 
@@ -663,9 +677,9 @@ fun PrivacyDisclosureDialog(
               ) {
                 Text(
                   text =
-                    "1. Local Files & Storage: Imported PDFs, scanned images, annotations, and earned reward credits are stored strictly on-device in private app storage and a local Room database.\n" +
-                      "2. Permissions: Only network permissions (INTERNET, ACCESS_NETWORK_STATE) and the Advertising ID (AD_ID) used by Google Mobile Ads SDK are included; broad file storage permissions are never requested.\n" +
-                      "3. User Control: You can decline optional rewarded ads or update GDPR/CCPA consent anytime without losing access to any core PDF tool.",
+                    "1. Local Files & Storage: Imported documents, projects, and reward credits are stored privately on-device. Sensitive user files and session prefs are excluded from cloud backup and device transfer.\n" +
+                      "2. Optional Cloud AI & Messaging: Online OCR, AI Signature analysis, and AI Font Matching use Firebase AI Logic (Gemini) protected by Firebase App Check (reCAPTCHA Enterprise) only when invoked. Firebase Cloud Messaging delivers update announcements.\n" +
+                      "3. Permissions & Control: Requests network permissions, AD_ID (for UMP-consented ads), and optional notification permission (POST_NOTIFICATIONS on Android 13+); broad external storage permissions are never requested.",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

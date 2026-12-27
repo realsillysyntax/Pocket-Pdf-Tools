@@ -1,0 +1,20 @@
+{
+  "name": "pocket-pdf-support-worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "d1:migrate:local": "wrangler d1 migrations apply pocket-pdf-support --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply pocket-pdf-support --remote"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250401.0",
+    "typescript": "^5.7.3",
+    "wrangler": "^4.0.0"
+  }
+}

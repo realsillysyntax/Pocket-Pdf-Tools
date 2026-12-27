@@ -46,7 +46,7 @@ enum class EditorToolMode(val label: String) {
 
 @Serializable
 enum class PdfViewerReadingMode(val label: String) {
-  PAGINATED_HORIZONTAL("Swipe Pages"),
+  PAGINATED_HORIZONTAL("Horizontal Swipe"),
   CONTINUOUS_VERTICAL("Vertical Scroll"),
 }
 
@@ -232,6 +232,8 @@ data class AiFontMatchSuggestion(
   val importedFontId: String? = null,
 )
 
+const val DEFAULT_ADD_TEXT_FONT_SIZE_SP = 24f
+
 @Serializable
 sealed interface PdfEditLayer {
   val id: String
@@ -245,7 +247,7 @@ sealed interface PdfEditLayer {
     val widthFraction: Float = 0.55f,
     val heightFractionHint: Float = 0.06f,
     val fontFamily: EditorFontFamily = EditorFontFamily.SANS,
-    val fontSizeSp: Float = 15f,
+    val fontSizeSp: Float = DEFAULT_ADD_TEXT_FONT_SIZE_SP,
     val colorArgb: Int = Color.parseColor("#111827"),
     val isBold: Boolean = false,
     val isItalic: Boolean = false,

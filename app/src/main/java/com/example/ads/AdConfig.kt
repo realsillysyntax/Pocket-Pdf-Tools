@@ -34,6 +34,32 @@ object AdConfig {
   val isUsingTestAdUnit: Boolean
     get() = rewardedAdUnitId.startsWith(TEST_PUBLISHER_PREFIX)
 
+  val ssvBaseUrl: String
+    get() = BuildConfig.ADMOB_SSV_BASE_URL.trim().trimEnd('/')
+
+  val isSsvConfigured: Boolean
+    get() = isValidHttpsSsvUrl(ssvBaseUrl)
+
+  /**
+   * Server-side verification is optional for this release so legitimate client-side
+   * `onUserEarnedReward` callbacks are never blocked by Cloudflare SSV availability.
+   */
+  val requireServerSideVerification: Boolean
+    get() = false
+
+  fun isValidHttpsSsvUrl(rawUrl: String): Boolean {
+    val trimmed = rawUrl.trim()
+    if (!trimmed.startsWith("https://", ignoreCase = true)) return false
+    if (trimmed.any { it.isWhitespace() }) return false
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    if (!uri.userInfo.isNullOrBlank()) return false
+    val host = uri.host?.trim()?.lowercase().orEmpty()
+    if (host.isBlank() || !host.contains('.')) return false
+    if (host == "localhost" || host.endsWith(".local")) return false
+    return true
+  }
+
   fun validateConfiguration(
     testMode: Boolean = isTestMode,
     appId: String = admobAppId,
@@ -66,5 +92,32 @@ object AdConfig {
       return AdConfigValidation.Invalid("Production Rewarded Ad Unit ID format is invalid.")
     }
     return AdConfigValidation.Valid
+  }
+
+  fun configuredTestDeviceIds(): List<String> {
+    if (!isTestMode) return emptyList()
+    return BuildConfig.ADMOB_TEST_DEVICE_IDS
+      .split(',', ';', ' ')
+      .map { it.trim() }
+      .filter { it.isNotEmpty() }
+      .distinct()
+  }
+
+  /**
+   * Returns a safe masked representation for diagnostic logs (never prints full production IDs).
+   */
+  fun maskedId(id: String): String {
+    if (id.isBlank()) return "<empty>"
+    if (id.startsWith(TEST_PUBLISHER_PREFIX)) {
+      val tail = id.takeLast(4)
+      return "$TEST_PUBLISHER_PREFIX/...$tail(test)"
+    }
+    val separatorIdx = id.indexOfAny(charArrayOf('~', '/'))
+    if (separatorIdx <= 0 || separatorIdx >= id.length - 1) {
+      return "ca-app-pub-***${id.takeLast(4)}"
+    }
+    val separator = id[separatorIdx]
+    val suffix = id.substring(separatorIdx + 1)
+    return "ca-app-pub-************${separator}******${suffix.takeLast(4)}"
   }
 }

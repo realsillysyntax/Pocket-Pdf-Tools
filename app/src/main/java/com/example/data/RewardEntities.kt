@@ -7,6 +7,8 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "reward_balances")
 data class RewardBalanceEntity(
   @PrimaryKey val id: Int = 1,
+  val unifiedCredits: Int = 0,
+  val welcomeCreditsGranted: Boolean = false,
   val batchOcrCredits: Int = 0,
   val batchConversionCredits: Int = 0,
   val batchDocumentCredits: Int = 0,

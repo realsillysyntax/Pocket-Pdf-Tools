@@ -22,6 +22,10 @@ data class DevicePerformanceProfile(
   val maxWallpaperDimPx: Int,
   val thumbnailBitmapConfig: Bitmap.Config,
   val prefetchAdjacentPages: Boolean,
+  val viewerBaseRenderWidthPx: Int = 1080,
+  val viewerCrispRenderWidthPx: Int = 1800,
+  val verticalBitmapKeepRadius: Int = 3,
+  val verticalBitmapPrefetchRadius: Int = 1,
 )
 
 /**
@@ -66,6 +70,10 @@ object DevicePerformanceTier {
           maxWallpaperDimPx = 960,
           thumbnailBitmapConfig = Bitmap.Config.RGB_565,
           prefetchAdjacentPages = false,
+          viewerBaseRenderWidthPx = 760,
+          viewerCrispRenderWidthPx = 1080,
+          verticalBitmapKeepRadius = 2,
+          verticalBitmapPrefetchRadius = 0,
         )
       PerformanceTier.STANDARD ->
         DevicePerformanceProfile(
@@ -79,6 +87,10 @@ object DevicePerformanceTier {
           maxWallpaperDimPx = 1280,
           thumbnailBitmapConfig = Bitmap.Config.RGB_565,
           prefetchAdjacentPages = true,
+          viewerBaseRenderWidthPx = 1080,
+          viewerCrispRenderWidthPx = 1800,
+          verticalBitmapKeepRadius = 3,
+          verticalBitmapPrefetchRadius = 1,
         )
       PerformanceTier.HIGH ->
         DevicePerformanceProfile(
@@ -94,6 +106,10 @@ object DevicePerformanceTier {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Bitmap.Config.ARGB_8888
             else Bitmap.Config.RGB_565,
           prefetchAdjacentPages = true,
+          viewerBaseRenderWidthPx = 1440,
+          viewerCrispRenderWidthPx = 2160,
+          verticalBitmapKeepRadius = 5,
+          verticalBitmapPrefetchRadius = 2,
         )
     }
   }

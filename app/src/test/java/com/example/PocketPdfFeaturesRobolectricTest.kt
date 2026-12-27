@@ -143,8 +143,11 @@ class PocketPdfFeaturesRobolectricTest {
 
     composeTestRule.waitForIdle()
     composeTestRule
+      .onNodeWithText("Online • All tools + optional ads ready")
+      .assertDoesNotExist()
+    composeTestRule
       .onNodeWithText("Offline • 100% PDF tools fully active")
-      .assertIsDisplayed()
+      .assertDoesNotExist()
     composeTestRule
       .onNodeWithTag("settings_open_theme_studio_button")
       .assertDoesNotExist()
@@ -365,39 +368,58 @@ class PocketPdfFeaturesRobolectricTest {
         assertTrue(xmlContent.contains("Offline Verification"))
       }
 
-      val roundTripPdf = File(context.cacheDir, "roundtrip_from_docx.pdf")
-      OfficeConverter.convertDocxToPdf(context, Uri.fromFile(docxFile), roundTripPdf)
-      assertTrue(roundTripPdf.exists())
-      assertTrue(pdfEngine.getPageCount(roundTripPdf) >= 1)
+      val externalTempDir = java.nio.file.Files.createTempDirectory("docx_ext_test_").toFile()
+      try {
+        val externalDocx = File(externalTempDir, docxFile.name).also { docxFile.copyTo(it, overwrite = true) }
+        val roundTripPdf = File(context.cacheDir, "roundtrip_from_docx.pdf")
+        OfficeConverter.convertDocxToPdf(context, Uri.fromFile(externalDocx), roundTripPdf)
+        assertTrue(roundTripPdf.exists())
+        assertTrue(pdfEngine.getPageCount(roundTripPdf) >= 1)
+      } finally {
+        externalTempDir.deleteRecursively()
+      }
     }
 
   @Test
-  fun `viewmodel blocks claiming locked themes fonts and rewards while offline and allows switching unlocked styles offline`() {
-    // Offline: requesting a reward prompt is strictly blocked, while launch-free themes/fonts apply directly
+  fun `viewmodel blocks claiming locked themes and wallet credits while offline and allows switching unlocked styles and fonts offline`() {
+    // Offline: claiming a locked theme or earning credits is strictly blocked, while fonts apply directly
     viewModel.setNetworkOnlineOverrideForTest(false)
     viewModel.selectOrUnlockTheme(SketchColorTheme.CYANOTYPE_STUDIO)
     assertEquals(null, viewModel.pendingUnlockTarget.value)
-    assertEquals(SketchColorTheme.CYANOTYPE_STUDIO, viewModel.activeTheme.value)
-    assertEquals(SketchColorTheme.CYANOTYPE_STUDIO, ThemeFontPrefs.activeTheme.value)
-    assertTrue(viewModel.statusBanner.value?.contains("Applied theme:") == true)
+    assertEquals(SketchColorTheme.SUMI_INK, viewModel.activeTheme.value)
+    assertTrue(viewModel.statusBanner.value?.contains("Internet connection required") == true)
 
+    // Unlocked default theme applies cleanly offline
+    viewModel.selectOrUnlockTheme(SketchColorTheme.SUMI_INK)
+    assertEquals(SketchColorTheme.SUMI_INK, viewModel.activeTheme.value)
+
+    // Fonts require zero ads and switch cleanly offline & online
     viewModel.selectOrUnlockFont(AppFontStyle.CAVEAT_BRUSH)
     assertEquals(null, viewModel.pendingUnlockTarget.value)
     assertEquals(AppFontStyle.CAVEAT_BRUSH, viewModel.activeFont.value)
     assertEquals(AppFontStyle.CAVEAT_BRUSH, ThemeFontPrefs.activeFont.value)
     assertTrue(viewModel.statusBanner.value?.contains("Applied font:") == true)
 
-    viewModel.requestRewardPrompt(RewardType.BATCH_OCR)
+    viewModel.requestEarnCreditsAd()
     assertEquals(null, viewModel.pendingUnlockTarget.value)
     assertTrue(viewModel.statusBanner.value?.contains("Internet connection required") == true)
 
-    // Online: opens confirmation prompt for optional reward claims
+    // Online: opens confirmation prompt for locked themes and unified Watch Ad credits
     viewModel.setNetworkOnlineOverrideForTest(true)
-    viewModel.requestRewardPrompt(RewardType.BATCH_OCR)
-    assertEquals(RewardUnlockTarget.Batch(RewardType.BATCH_OCR), viewModel.pendingUnlockTarget.value)
+    viewModel.selectOrUnlockTheme(SketchColorTheme.CYANOTYPE_STUDIO)
+    assertEquals(
+      RewardUnlockTarget.Theme(SketchColorTheme.CYANOTYPE_STUDIO),
+      viewModel.pendingUnlockTarget.value,
+    )
+    viewModel.dismissRewardPrompt()
 
-    // Unlock font while online, then go offline and verify switching unlocked styles works offline
-    ThemeFontPrefs.unlockFont(context, AppFontStyle.INDIE_MARKER, setAsActive = false)
+    viewModel.requestEarnCreditsAd()
+    assertEquals(
+      RewardUnlockTarget.WalletCredits(com.example.ads.CreditCostConfig.CREDITS_PER_REWARDED_AD),
+      viewModel.pendingUnlockTarget.value,
+    )
+
+    // Go offline and verify switching another font still works directly without ads
     viewModel.setNetworkOnlineOverrideForTest(false)
     viewModel.selectOrUnlockFont(AppFontStyle.INDIE_MARKER)
     assertEquals(AppFontStyle.INDIE_MARKER, viewModel.activeFont.value)
@@ -410,9 +432,11 @@ class PocketPdfFeaturesRobolectricTest {
   @Test
   fun `docx to pdf preserves headings bullets tables page breaks and rejects legacy doc`() =
     runTest {
-      val sampleDocx = File(context.cacheDir, "structured_sample.docx")
-      val documentXml =
-        """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      val externalDocDir = java.nio.file.Files.createTempDirectory("docx_struct_ext_").toFile()
+      try {
+        val sampleDocx = File(externalDocDir, "structured_sample.docx")
+        val documentXml =
+          """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
     <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Project Brief</w:t></w:r></w:p>
@@ -421,35 +445,66 @@ class PocketPdfFeaturesRobolectricTest {
     <w:p><w:r><w:br w:type="page"/><w:t>Page Two Summary</w:t></w:r></w:p>
   </w:body>
 </w:document>"""
-      ZipOutputStream(FileOutputStream(sampleDocx)).use { zip ->
-        zip.putNextEntry(ZipEntry("word/document.xml"))
-        zip.write(documentXml.toByteArray(Charsets.UTF_8))
-        zip.closeEntry()
-      }
+        ZipOutputStream(FileOutputStream(sampleDocx)).use { zip ->
+          zip.putNextEntry(ZipEntry("word/document.xml"))
+          zip.write(documentXml.toByteArray(Charsets.UTF_8))
+          zip.closeEntry()
+        }
 
-      val outputPdf = File(context.cacheDir, "structured_sample.pdf")
-      OfficeConverter.convertDocxToPdf(context, Uri.fromFile(sampleDocx), outputPdf)
-      assertTrue(outputPdf.exists())
-      assertEquals(2, pdfEngine.getPageCount(outputPdf))
+        val outputPdf = File(context.cacheDir, "structured_sample.pdf")
+        OfficeConverter.convertDocxToPdf(context, Uri.fromFile(sampleDocx), outputPdf)
+        assertTrue(outputPdf.exists())
+        assertEquals(2, pdfEngine.getPageCount(outputPdf))
 
-      PDDocument.load(outputPdf).use { doc ->
-        val fullText = PDFTextStripper().getText(doc)
-        assertTrue(fullText.contains("Project Brief"))
-        assertTrue(fullText.contains("Offline DOCX conversion"))
-        assertTrue(fullText.contains("Item"))
-        assertTrue(fullText.contains("Status"))
-        assertTrue(fullText.contains("Page Two Summary"))
-      }
+        PDDocument.load(outputPdf).use { doc ->
+          val fullText = PDFTextStripper().getText(doc)
+          assertTrue(fullText.contains("Project Brief"))
+          assertTrue(fullText.contains("Offline DOCX conversion"))
+          assertTrue(fullText.contains("Item"))
+          assertTrue(fullText.contains("Status"))
+          assertTrue(fullText.contains("Page Two Summary"))
+        }
 
-      // Legacy .doc binary header fails with helpful message
-      val legacyDoc = File(context.cacheDir, "legacy.doc")
-      legacyDoc.writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(), 0x00))
-      var legacyError = ""
-      try {
-        OfficeConverter.convertDocxToPdf(context, Uri.fromFile(legacyDoc), File(context.cacheDir, "legacy_out.pdf"))
-      } catch (e: Throwable) {
-        legacyError = e.message.orEmpty()
+        // Legacy .doc binary header fails with helpful message
+        val legacyDoc = File(externalDocDir, "legacy.doc")
+        legacyDoc.writeBytes(byteArrayOf(0xD0.toByte(), 0xCF.toByte(), 0x11.toByte(), 0xE0.toByte(), 0x00))
+        var legacyError = ""
+        try {
+          OfficeConverter.convertDocxToPdf(context, Uri.fromFile(legacyDoc), File(context.cacheDir, "legacy_out.pdf"))
+        } catch (e: Throwable) {
+          legacyError = e.message.orEmpty()
+        }
+        assertTrue(legacyError.contains(".docx", ignoreCase = true))
+      } finally {
+        externalDocDir.deleteRecursively()
       }
-      assertTrue(legacyError.contains(".docx", ignoreCase = true))
     }
+
+  @Test
+  fun `applyBuiltInThemeFromStudio enforces rewarded ad lock for locked themes`() {
+    context.getSharedPreferences(ThemeFontPrefs.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+    ThemeFontPrefs.syncFromContext(context)
+    viewModel.setNetworkOnlineOverrideForTest(true)
+
+    // Locked theme must trigger rewarded-ad unlock target instead of bypassing lock
+    viewModel.applyBuiltInThemeFromStudio(
+      theme = SketchColorTheme.CYANOTYPE_STUDIO,
+      darkMode = true,
+      bgConfig = com.example.ui.theme.ThemeBackgroundConfig(),
+    )
+    assertFalse(SketchColorTheme.CYANOTYPE_STUDIO.id in ThemeFontPrefs.unlockedThemes.value)
+    assertEquals(
+      RewardUnlockTarget.Theme(SketchColorTheme.CYANOTYPE_STUDIO),
+      viewModel.pendingUnlockTarget.value,
+    )
+
+    // Free default theme applies directly
+    viewModel.dismissRewardPrompt()
+    viewModel.applyBuiltInThemeFromStudio(
+      theme = SketchColorTheme.SUMI_INK,
+      darkMode = true,
+      bgConfig = com.example.ui.theme.ThemeBackgroundConfig(),
+    )
+    assertEquals(SketchColorTheme.SUMI_INK, ThemeFontPrefs.activeTheme.value)
+  }
 }

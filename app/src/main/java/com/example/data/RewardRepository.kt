@@ -1,5 +1,8 @@
 package com.example.data
 
+import com.example.ads.CreditCostConfig
+import com.example.ads.CreditFeature
+import com.example.ads.CreditReservationResult
 import com.example.ads.RewardBalances
 import com.example.ads.RewardType
 import com.example.ads.VerifiedRewardEvent
@@ -18,7 +21,12 @@ class RewardRepository(private val rewardDao: RewardDao) {
       if (entity == null) {
         RewardBalances()
       } else {
+        val unified =
+          if (entity.unifiedCredits > 0 || entity.welcomeCreditsGranted) entity.unifiedCredits
+          else (entity.batchOcrCredits + entity.batchConversionCredits + entity.batchDocumentCredits)
         RewardBalances(
+          totalCredits = unified.coerceAtLeast(0),
+          welcomeCreditsGranted = entity.welcomeCreditsGranted,
           batchOcrCredits = entity.batchOcrCredits,
           batchConversionCredits = entity.batchConversionCredits,
           batchDocumentCredits = entity.batchDocumentCredits,
@@ -29,26 +37,59 @@ class RewardRepository(private val rewardDao: RewardDao) {
 
   val transactions: Flow<List<RewardTransactionEntity>> = rewardDao.observeTransactions()
 
+  suspend fun ensureUnifiedWalletInitialized(
+    legacySharedPrefsCredits: Int = 0,
+    welcomeCreditsAmount: Int = CreditCostConfig.WELCOME_CREDITS_AMOUNT,
+    nowMs: Long = System.currentTimeMillis(),
+  ): RewardBalances {
+    val entity =
+      rewardDao.ensureUnifiedWalletInitialized(
+        legacySharedPrefsCredits = legacySharedPrefsCredits,
+        welcomeCreditsAmount = welcomeCreditsAmount,
+        nowMs = nowMs,
+      )
+    return RewardBalances(
+      totalCredits = entity.unifiedCredits.coerceAtLeast(0),
+      welcomeCreditsGranted = entity.welcomeCreditsGranted,
+      batchOcrCredits = entity.batchOcrCredits,
+      batchConversionCredits = entity.batchConversionCredits,
+      batchDocumentCredits = entity.batchDocumentCredits,
+      advancedPassExpiresAtMs = entity.advancedPassExpiresAtMs,
+    )
+  }
+
+  suspend fun getCurrentCredits(): Int {
+    val entity = rewardDao.getBalance() ?: return 0
+    return if (entity.unifiedCredits > 0 || entity.welcomeCreditsGranted) {
+      entity.unifiedCredits.coerceAtLeast(0)
+    } else {
+      (entity.batchOcrCredits + entity.batchConversionCredits + entity.batchDocumentCredits)
+        .coerceAtLeast(0)
+    }
+  }
+
   suspend fun recordVerifiedReward(event: VerifiedRewardEvent): RewardGrantOutcome {
     if (event.sdkRewardAmount <= 0) {
       return RewardGrantOutcome.DuplicateRejected
     }
 
-    val isCustomTarget = !event.customTargetId.isNullOrBlank()
+    val isThemeTarget = event.customTargetId?.startsWith("THEME_") == true
     val effectiveRewardTypeId = event.customTargetId ?: event.rewardType.id
     val effectiveTitle = event.customTitle ?: event.rewardType.title
-    val effectiveDelta = if (isCustomTarget) 1 else event.rewardType.unlockAmount
-    val effectivePassDuration = if (isCustomTarget) null else event.rewardType.passDurationMs
-
-    val expiresAt =
-      effectivePassDuration?.let { duration ->
-        val current = rewardDao.getBalance()?.advancedPassExpiresAtMs ?: 0L
-        maxOf(current, event.grantedAtEpochMs) + duration
+    // Theme unlocks grant 1 permanent unlock without modifying wallet credits; wallet ad grants add credits
+    val effectiveDelta = if (isThemeTarget) 0 else event.rewardType.unlockAmount
+    val effectiveTransactionId =
+      event.ssvTransactionId?.trim()?.takeIf { it.isNotEmpty() } ?: event.sessionId
+    val verificationLabel =
+      when {
+        event.ssvVerified && !event.ssvTransactionId.isNullOrBlank() -> "VERIFIED_ADMOB_SSV"
+        event.isTestMode -> "VERIFIED_TEST_SDK_CALLBACK"
+        else -> "VERIFIED_SDK_CALLBACK"
       }
 
     val entity =
       RewardTransactionEntity(
-        transactionId = event.sessionId,
+        transactionId = effectiveTransactionId,
         sessionNonce = event.sessionNonce,
         rewardTypeId = effectiveRewardTypeId,
         rewardTitle = effectiveTitle,
@@ -57,16 +98,15 @@ class RewardRepository(private val rewardDao: RewardDao) {
         isTestMode = event.isTestMode,
         sdkRewardType = event.sdkRewardType,
         sdkRewardAmount = event.sdkRewardAmount,
-        verificationStatus = "VERIFIED_SDK_CALLBACK",
+        verificationStatus = verificationLabel,
         grantedAtEpochMs = event.grantedAtEpochMs,
-        expiresAtEpochMs = expiresAt,
+        expiresAtEpochMs = null,
       )
     val granted =
       rewardDao.grantRewardAtomically(
         transaction = entity,
         rewardTypeId = effectiveRewardTypeId,
         grantAmount = effectiveDelta,
-        passDurationMs = effectivePassDuration,
         nowMs = event.grantedAtEpochMs,
       )
     return if (granted) {
@@ -76,6 +116,59 @@ class RewardRepository(private val rewardDao: RewardDao) {
     }
   }
 
-  suspend fun consumeAllowance(rewardType: RewardType, nowMs: Long = System.currentTimeMillis()): Boolean =
-    rewardDao.consumeCreditAtomically(rewardType.id, nowMs)
+  suspend fun reserveCreditsForOperation(
+    operationId: String,
+    feature: CreditFeature,
+    cost: Int = CreditCostConfig.DEFAULT_OPERATION_COST,
+    nowMs: Long = System.currentTimeMillis(),
+  ): CreditReservationResult {
+    val status =
+      rewardDao.reserveCreditsAtomically(
+        operationId = operationId,
+        featureId = feature.id,
+        featureTitle = feature.displayName,
+        cost = cost,
+        nowMs = nowMs,
+      )
+    val availableAfter = getCurrentCredits()
+    return when (status) {
+      1 ->
+        CreditReservationResult.Reserved(
+          operationId = operationId,
+          feature = feature,
+          costDeducted = cost,
+          remainingCredits = availableAfter,
+        )
+      0 ->
+        CreditReservationResult.DuplicatePrevented(
+          operationId = operationId,
+          remainingCredits = availableAfter,
+        )
+      else ->
+        CreditReservationResult.InsufficientCredits(
+          requiredCredits = cost,
+          availableCredits = availableAfter,
+        )
+    }
+  }
+
+  suspend fun refundCreditsForOperation(
+    operationId: String,
+    feature: CreditFeature,
+    cost: Int = CreditCostConfig.DEFAULT_OPERATION_COST,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean =
+    rewardDao.refundCreditsAtomically(
+      operationId = operationId,
+      featureId = feature.id,
+      featureTitle = feature.displayName,
+      cost = cost,
+      nowMs = nowMs,
+    )
+
+  suspend fun consumeAllowance(
+    rewardType: RewardType,
+    cost: Int = CreditCostConfig.DEFAULT_OPERATION_COST,
+    nowMs: Long = System.currentTimeMillis(),
+  ): Boolean = rewardDao.consumeCreditAtomically(cost = cost, featureId = rewardType.id, nowMs = nowMs)
 }

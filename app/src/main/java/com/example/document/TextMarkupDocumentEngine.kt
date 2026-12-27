@@ -8,7 +8,12 @@ import java.nio.charset.Charset
 object TextMarkupDocumentEngine {
 
   fun parseTextOrMarkup(file: File, format: DocumentFormat): ParsedTextDocument {
-    val rawBytes = file.readBytes()
+    val rawBytes =
+      com.example.security.OfficeArchiveSecurity.readFileWithLimit(
+        file,
+        com.example.security.OfficeArchiveSecurity.MAX_RAW_ARCHIVE_BYTES.toLong(),
+        "text document",
+      )
     val (charset, bomOffset) = detectCharset(rawBytes)
     val rawText = String(rawBytes, bomOffset, rawBytes.size - bomOffset, charset)
 

@@ -137,12 +137,14 @@ class BookDraftRepository(context: Context) {
       if (srcDir.exists()) {
         srcDir.copyRecursively(dstDir, overwrite = true)
       }
+      val srcPrefix = srcDir.absolutePath.trimEnd(File.separatorChar) + File.separator
       val remapPath: (String?) -> String? = { path ->
-        if (path.isNullOrBlank()) null
-        else if (path.startsWith(srcDir.absolutePath)) {
-          dstDir.absolutePath + path.removePrefix(srcDir.absolutePath)
-        } else {
-          path
+        when {
+          path.isNullOrBlank() -> null
+          path == srcDir.absolutePath -> dstDir.absolutePath
+          path.startsWith(srcPrefix) ->
+            dstDir.absolutePath + File.separator + path.removePrefix(srcPrefix)
+          else -> path
         }
       }
       val duplicated =
@@ -228,6 +230,11 @@ class BookDraftRepository(context: Context) {
     filePrefix: String = "img",
   ): File =
     withContext(Dispatchers.IO) {
+      com.example.security.UriBoundaryValidator.requireSafeUriOrAllowedInternalSubDir(
+        context = appContext,
+        uri = uri,
+        allowedInternalDirs = listOf(File(appContext.cacheDir, "scans")),
+      )
       targetFolder.mkdirs()
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       appContext.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -355,14 +362,23 @@ class BookDraftRepository(context: Context) {
 
   suspend fun importThemeFromUri(uri: Uri): ThemeImportOutcome =
     withContext(Dispatchers.IO) {
+      if (com.example.security.UriBoundaryValidator.isPrivateInternalFileUri(appContext, uri)) {
+        return@withContext ThemeImportOutcome.Invalid("Access to internal app files is blocked.")
+      }
       val text =
-        runCatching {
+        try {
           appContext.contentResolver.openInputStream(uri)?.use { input ->
-            val bytes = input.readBytes()
-            if (bytes.size > 32_768) return@withContext ThemeImportOutcome.Invalid("Theme file exceeds 32 KB limit.")
-            bytes.toString(Charsets.UTF_8)
+            com.example.security.OfficeArchiveSecurity.readStreamWithLimit(
+              input,
+              32_768L,
+              "theme file",
+            ).toString(Charsets.UTF_8)
           }
-        }.getOrNull()
+        } catch (_: com.example.security.OfficeArchiveSecurity.UnsafeArchiveException) {
+          return@withContext ThemeImportOutcome.Invalid("Theme file exceeds 32 KB limit.")
+        } catch (_: Throwable) {
+          null
+        }
           ?: return@withContext ThemeImportOutcome.Invalid("Could not read the selected JSON file.")
       parseAndValidateThemeJson(text)
     }
@@ -411,15 +427,28 @@ class BookDraftRepository(context: Context) {
 
   suspend fun importFontFromUri(uri: Uri): FontImportOutcome =
     withContext(Dispatchers.IO) {
+      if (com.example.security.UriBoundaryValidator.isPrivateInternalFileUri(appContext, uri)) {
+        return@withContext FontImportOutcome.Invalid("Access to internal app files is blocked.")
+      }
       val displayName = resolveFileName(uri) ?: "CustomFont_${System.currentTimeMillis()}.ttf"
       val ext = displayName.substringAfterLast('.', "").lowercase()
       if (ext !in setOf("ttf", "otf")) {
         return@withContext FontImportOutcome.Invalid("Only .ttf and .otf font files are supported.")
       }
       val bytes =
-        runCatching {
-          appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        }.getOrNull()
+        try {
+          appContext.contentResolver.openInputStream(uri)?.use { stream ->
+            com.example.security.OfficeArchiveSecurity.readStreamWithLimit(
+              stream,
+              18L * 1024L * 1024L,
+              "font file",
+            )
+          }
+        } catch (_: com.example.security.OfficeArchiveSecurity.UnsafeArchiveException) {
+          return@withContext FontImportOutcome.Invalid("Font file is too large (max 18 MB).")
+        } catch (_: Throwable) {
+          null
+        }
           ?: return@withContext FontImportOutcome.Invalid("Unable to read the selected font file.")
 
       val headerError = validateFontBytes(bytes, displayName)

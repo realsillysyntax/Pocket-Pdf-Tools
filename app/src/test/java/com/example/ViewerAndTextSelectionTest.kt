@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ManagedPdfEntity
@@ -175,15 +176,18 @@ class ViewerAndTextSelectionTest {
       composeTestRule.onNodeWithTag("viewer_vertical_viewport").assertIsDisplayed()
       composeTestRule.onNodeWithTag("viewer_mobile_view_button").assertIsDisplayed()
       composeTestRule.onNodeWithTag("viewer_edit_button").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("viewer_reading_mode_selector").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("viewer_page_subtitle").assertDoesNotExist()
       composeTestRule.onNodeWithTag("viewer_search_button").assertIsDisplayed().performClick()
       composeTestRule.waitForIdle()
 
       composeTestRule.onNodeWithTag("viewer_search_input").performTextInput("TargetNeedle")
       settleCompose(25)
 
-      // Match counter & automatic jump to Page 2
+      // Match counter & automatic jump to Page 2 shown in transient side indicator
       composeTestRule.onNodeWithText("1/1").assertIsDisplayed()
-      composeTestRule.onNodeWithText("Page 2 of 2").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("viewer_side_page_indicator").assertIsDisplayed()
+      composeTestRule.onNodeWithText("2 / 2").assertIsDisplayed()
     } finally {
       pdfFile.delete()
     }
@@ -274,7 +278,7 @@ class ViewerAndTextSelectionTest {
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("viewer_more_options_button").performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("viewer_select_text_toggle").performClick()
+      composeTestRule.onNodeWithTag("viewer_select_text_toggle").performScrollTo().performClick()
       settleCompose(25)
 
       composeTestRule.onNodeWithTag("viewer_select_all_text").assertIsDisplayed().performClick()
@@ -387,7 +391,7 @@ class ViewerAndTextSelectionTest {
       // Open More Options -> Select / Recognize Text -> shows prompt & Recognize CTA
       composeTestRule.onNodeWithTag("viewer_more_options_button").performClick()
       composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("viewer_select_text_toggle").performClick()
+      composeTestRule.onNodeWithTag("viewer_select_text_toggle").performScrollTo().performClick()
       settleCompose(20)
 
       composeTestRule.onNodeWithTag("viewer_ocr_needed_banner").assertIsDisplayed()

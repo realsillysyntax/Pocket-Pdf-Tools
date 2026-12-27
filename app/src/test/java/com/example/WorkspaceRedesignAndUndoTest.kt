@@ -287,7 +287,7 @@ class WorkspaceRedesignAndUndoTest {
 
       val updatedTxt = vm.pages.value[0].layers.filterIsInstance<PdfEditLayer.TextLayer>().first()
       assertEquals(EditorFontFamily.SERIF, updatedTxt.fontFamily)
-      assertEquals(17f, updatedTxt.fontSizeSp, 0.01f)
+      assertEquals(26f, updatedTxt.fontSizeSp, 0.01f)
       assertEquals(EditorTextAlignment.CENTER, updatedTxt.alignment)
 
       // Image layer + crop dialog produces real cropped asset and is Undoable/Redoable

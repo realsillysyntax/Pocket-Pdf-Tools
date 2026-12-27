@@ -1,7 +1,106 @@
 package com.example.ads
 
-import com.example.ui.theme.AppFontStyle
+import android.content.Context
 import com.example.ui.theme.SketchColorTheme
+
+/**
+ * Unified list of credit-based online/batch features.
+ * Offline reading, editing, single-page OCR, merging, splitting, and formatting remain 100% free.
+ */
+enum class CreditFeature(
+  val id: String,
+  val displayName: String,
+  val subtitle: String,
+  val defaultCost: Int = CreditCostConfig.DEFAULT_OPERATION_COST,
+) {
+  ONLINE_OCR(
+    id = "ONLINE_OCR",
+    displayName = "Online Multilingual OCR",
+    subtitle = "Extract text in 30+ languages",
+    defaultCost = 10,
+  ),
+  AI_SMART_SIGNATURE(
+    id = "AI_SMART_SIGNATURE",
+    displayName = "AI Smart Signature",
+    subtitle = "Smart signature placement & ink analysis",
+    defaultCost = 10,
+  ),
+  BATCH_OCR(
+    id = "BATCH_OCR",
+    displayName = "Batch OCR",
+    subtitle = "Extract text across multiple PDFs",
+    defaultCost = 10,
+  ),
+  BATCH_CONVERT(
+    id = "BATCH_CONVERT",
+    displayName = "Batch Convert",
+    subtitle = "Convert multiple PDFs or images at once",
+    defaultCost = 10,
+  ),
+  BATCH_PROCESS(
+    id = "BATCH_PROCESS",
+    displayName = "Batch Process",
+    subtitle = "Bulk rotate, watermark, and inspect metadata",
+    defaultCost = 10,
+  );
+
+  companion object {
+    fun fromId(id: String): CreditFeature? = entries.firstOrNull { it.id == id }
+  }
+}
+
+/**
+ * Configurable credit cost & reward configuration for the single unified wallet.
+ */
+object CreditCostConfig {
+  const val DEFAULT_OPERATION_COST = 10
+  const val WELCOME_CREDITS_AMOUNT = 200
+  const val CREDITS_PER_REWARDED_AD = 50
+
+  private const val PREFS_NAME = "pocket_pdf_credit_cost_config"
+  private const val KEY_COST_PREFIX = "feature_cost_"
+  private const val KEY_AD_REWARD_AMOUNT = "credits_per_ad"
+
+  fun costFor(feature: CreditFeature, context: Context? = null): Int {
+    if (context == null) return feature.defaultCost
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getInt("$KEY_COST_PREFIX${feature.id}", feature.defaultCost).coerceAtLeast(1)
+  }
+
+  fun setCostFor(context: Context, feature: CreditFeature, cost: Int) {
+    val sanitized = cost.coerceAtLeast(1)
+    context.applicationContext
+      .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putInt("$KEY_COST_PREFIX${feature.id}", sanitized)
+      .apply()
+  }
+
+  fun creditsPerRewardedAd(context: Context? = null): Int {
+    if (context == null) return CREDITS_PER_REWARDED_AD
+    val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return prefs.getInt(KEY_AD_REWARD_AMOUNT, CREDITS_PER_REWARDED_AD).coerceAtLeast(1)
+  }
+}
+
+sealed interface CreditReservationResult {
+  data class Reserved(
+    val operationId: String,
+    val feature: CreditFeature,
+    val costDeducted: Int,
+    val remainingCredits: Int,
+  ) : CreditReservationResult
+
+  data class DuplicatePrevented(
+    val operationId: String,
+    val remainingCredits: Int,
+  ) : CreditReservationResult
+
+  data class InsufficientCredits(
+    val requiredCredits: Int,
+    val availableCredits: Int,
+  ) : CreditReservationResult
+}
 
 enum class RewardType(
   val id: String,
@@ -13,46 +112,51 @@ enum class RewardType(
   val unitLabel: String,
   val passDurationMs: Long? = null,
 ) {
+  UNIFIED_CREDITS(
+    id = "UNIFIED_CREDITS",
+    title = "Free Wallet Credits",
+    shortLabel = "Wallet Credits",
+    rewardPromptPhrase = "${CreditCostConfig.CREDITS_PER_REWARDED_AD} Wallet Credits",
+    description =
+      "Watch a short ad to add +${CreditCostConfig.CREDITS_PER_REWARDED_AD} credits to your unified wallet.",
+    unlockAmount = CreditCostConfig.CREDITS_PER_REWARDED_AD,
+    unitLabel = "credits",
+  ),
   BATCH_OCR(
     id = "BATCH_OCR",
-    title = "Extra Batch OCR Processing",
+    title = "Wallet Credits",
     shortLabel = "Batch OCR",
-    rewardPromptPhrase = "5 Extra Batch OCR credits",
-    description =
-      "Unlock +5 queue runs for multi-document offline OCR text extraction across multiple PDFs at once.",
-    unlockAmount = 5,
+    rewardPromptPhrase = "${CreditCostConfig.CREDITS_PER_REWARDED_AD} Wallet Credits",
+    description = "Credits for your unified Pocket PDF wallet.",
+    unlockAmount = CreditCostConfig.CREDITS_PER_REWARDED_AD,
     unitLabel = "credits",
   ),
   BATCH_CONVERSION(
     id = "BATCH_CONVERSION",
-    title = "Additional Batch Conversion Allowance",
+    title = "Wallet Credits",
     shortLabel = "Batch Convert",
-    rewardPromptPhrase = "5 Batch Conversion credits",
-    description =
-      "Unlock +5 batch conversion runs to export multi-page PDFs into PNGs or convert bulk image sets.",
-    unlockAmount = 5,
+    rewardPromptPhrase = "${CreditCostConfig.CREDITS_PER_REWARDED_AD} Wallet Credits",
+    description = "Credits for your unified Pocket PDF wallet.",
+    unlockAmount = CreditCostConfig.CREDITS_PER_REWARDED_AD,
     unitLabel = "credits",
   ),
   BATCH_DOCUMENT(
     id = "BATCH_DOCUMENT",
-    title = "Extra Batch Document Processing",
+    title = "Wallet Credits",
     shortLabel = "Batch Process",
-    rewardPromptPhrase = "5 Batch Document Processing credits",
-    description =
-      "Unlock +5 multi-file document jobs for batch page rotation and automated workspace merging.",
-    unlockAmount = 5,
+    rewardPromptPhrase = "${CreditCostConfig.CREDITS_PER_REWARDED_AD} Wallet Credits",
+    description = "Credits for your unified Pocket PDF wallet.",
+    unlockAmount = CreditCostConfig.CREDITS_PER_REWARDED_AD,
     unitLabel = "credits",
   ),
   ADVANCED_BATCH_PASS(
     id = "ADVANCED_BATCH_PASS",
-    title = "Temporary Advanced Batch Tools Pass",
-    shortLabel = "Advanced Pass",
-    rewardPromptPhrase = "24-hour access to Advanced Batch Tools",
-    description =
-      "Unlock 24-hour access to Batch Stamp/Watermark and Batch PDF Metadata Inspector.",
-    unlockAmount = 24,
-    unitLabel = "hours",
-    passDurationMs = 86_400_000L,
+    title = "Wallet Credits",
+    shortLabel = "Advanced Tools",
+    rewardPromptPhrase = "${CreditCostConfig.CREDITS_PER_REWARDED_AD} Wallet Credits",
+    description = "Credits for your unified Pocket PDF wallet.",
+    unlockAmount = CreditCostConfig.CREDITS_PER_REWARDED_AD,
+    unitLabel = "credits",
   );
 
   companion object {
@@ -66,9 +170,25 @@ sealed interface RewardUnlockTarget {
   val rewardPromptPhrase: String
   val description: String
 
+  data class WalletCredits(
+    val creditsToEarn: Int = CreditCostConfig.CREDITS_PER_REWARDED_AD,
+  ) : RewardUnlockTarget {
+    override val targetId: String
+      get() = RewardType.UNIFIED_CREDITS.id
+
+    override val title: String
+      get() = "Free Wallet Credits"
+
+    override val rewardPromptPhrase: String
+      get() = "$creditsToEarn Wallet Credits"
+
+    override val description: String
+      get() = "Watch a short rewarded ad to earn +$creditsToEarn credits for your unified wallet."
+  }
+
   data class Batch(val rewardType: RewardType) : RewardUnlockTarget {
     override val targetId: String
-      get() = rewardType.id
+      get() = RewardType.UNIFIED_CREDITS.id
 
     override val title: String
       get() = rewardType.title
@@ -92,22 +212,7 @@ sealed interface RewardUnlockTarget {
 
     override val description: String
       get() =
-        "Permanently unlock the ${theme.displayName} color palette for both light and dark sketchbook modes."
-  }
-
-  data class Font(val font: AppFontStyle) : RewardUnlockTarget {
-    override val targetId: String
-      get() = "FONT_${font.id}"
-
-    override val title: String
-      get() = "${font.displayName} Font"
-
-    override val rewardPromptPhrase: String
-      get() = "${font.displayName} Font"
-
-    override val description: String
-      get() =
-        "Permanently unlock ${font.displayName}: ${font.description}"
+        "Permanently unlock the ${theme.displayName} theme. No wallet credits are deducted."
   }
 }
 
@@ -157,36 +262,26 @@ data class VerifiedRewardEvent(
   val customTitle: String? = null,
   val customUnlockPhrase: String? = null,
   val isPostTaskAd: Boolean = false,
+  val ssvVerified: Boolean = false,
+  val ssvTransactionId: String? = null,
 )
 
+/**
+ * Unified credit wallet snapshot.
+ */
 data class RewardBalances(
+  val totalCredits: Int = 0,
+  val welcomeCreditsGranted: Boolean = false,
   val batchOcrCredits: Int = 0,
   val batchConversionCredits: Int = 0,
   val batchDocumentCredits: Int = 0,
   val advancedPassExpiresAtMs: Long = 0L,
 ) {
-  fun isAdvancedPassActive(nowMs: Long = System.currentTimeMillis()): Boolean =
-    advancedPassExpiresAtMs > nowMs
+  val effectiveTotalCredits: Int
+    get() =
+      if (totalCredits > 0 || welcomeCreditsGranted) totalCredits
+      else (batchOcrCredits + batchConversionCredits + batchDocumentCredits).coerceAtLeast(0)
 
-  fun remainingPassHours(nowMs: Long = System.currentTimeMillis()): Long {
-    val diff = advancedPassExpiresAtMs - nowMs
-    return if (diff <= 0L) 0L else (diff + 3_599_999L) / 3_600_000L
-  }
-
-  fun hasAllowanceFor(type: RewardType, nowMs: Long = System.currentTimeMillis()): Boolean =
-    when (type) {
-      RewardType.BATCH_OCR -> batchOcrCredits > 0
-      RewardType.BATCH_CONVERSION -> batchConversionCredits > 0
-      RewardType.BATCH_DOCUMENT -> batchDocumentCredits > 0
-      RewardType.ADVANCED_BATCH_PASS -> isAdvancedPassActive(nowMs)
-    }
-
-  fun allowanceText(type: RewardType, nowMs: Long = System.currentTimeMillis()): String =
-    when (type) {
-      RewardType.BATCH_OCR -> "$batchOcrCredits left"
-      RewardType.BATCH_CONVERSION -> "$batchConversionCredits left"
-      RewardType.BATCH_DOCUMENT -> "$batchDocumentCredits left"
-      RewardType.ADVANCED_BATCH_PASS ->
-        if (isAdvancedPassActive(nowMs)) "${remainingPassHours(nowMs)}h active" else "Locked"
-    }
+  fun canAfford(cost: Int = CreditCostConfig.DEFAULT_OPERATION_COST): Boolean =
+    effectiveTotalCredits >= cost
 }

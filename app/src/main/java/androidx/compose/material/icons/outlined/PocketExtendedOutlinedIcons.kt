@@ -3,180 +3,21 @@
 package androidx.compose.material.icons.outlined
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.materialIcon
-import androidx.compose.material.icons.materialPath
-import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.material.icons.pocketExtendedIcon
 import androidx.compose.ui.graphics.vector.ImageVector
 
 private var _contentCopy: ImageVector? = null
-
 val Icons.Outlined.ContentCopy: ImageVector
-  get() {
-    _contentCopy?.let { return it }
-    val built = materialIcon(name = "Outlined.ContentCopy") {
-      materialPath {
-        moveTo(16.0f, 1.0f)
-        lineTo(4.0f, 1.0f)
-        curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
-        verticalLineToRelative(14.0f)
-        horizontalLineToRelative(2.0f)
-        lineTo(4.0f, 3.0f)
-        horizontalLineToRelative(12.0f)
-        lineTo(16.0f, 1.0f)
-        close()
-        moveTo(19.0f, 5.0f)
-        lineTo(8.0f, 5.0f)
-        curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
-        verticalLineToRelative(14.0f)
-        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
-        horizontalLineToRelative(11.0f)
-        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-        lineTo(21.0f, 7.0f)
-        curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
-        close()
-        moveTo(19.0f, 21.0f)
-        lineTo(8.0f, 21.0f)
-        lineTo(8.0f, 7.0f)
-        horizontalLineToRelative(11.0f)
-        verticalLineToRelative(14.0f)
-        close()
-      }
-    }
-    _contentCopy = built
-    return built
-  }
+  get() = _contentCopy ?: pocketExtendedIcon("Outlined.ContentCopy", "M16,1L4,1c-1.1,0 -2,0.9 -2,2v14h2L4,3h12L16,1ZM19,5L8,5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2L21,7c0,-1.1 -0.9,-2 -2,-2ZM19,21L8,21L8,7h11v14Z").also { _contentCopy = it }
 
 private var _deleteSweep: ImageVector? = null
-
 val Icons.Outlined.DeleteSweep: ImageVector
-  get() {
-    _deleteSweep?.let { return it }
-    val built = materialIcon(name = "Outlined.DeleteSweep") {
-      materialPath {
-        moveTo(15.0f, 16.0f)
-        horizontalLineToRelative(4.0f)
-        verticalLineToRelative(2.0f)
-        horizontalLineToRelative(-4.0f)
-        close()
-        moveTo(15.0f, 8.0f)
-        horizontalLineToRelative(7.0f)
-        verticalLineToRelative(2.0f)
-        horizontalLineToRelative(-7.0f)
-        close()
-        moveTo(15.0f, 12.0f)
-        horizontalLineToRelative(6.0f)
-        verticalLineToRelative(2.0f)
-        horizontalLineToRelative(-6.0f)
-        close()
-        moveTo(3.0f, 18.0f)
-        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
-        horizontalLineToRelative(6.0f)
-        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-        lineTo(13.0f, 8.0f)
-        lineTo(3.0f, 8.0f)
-        verticalLineToRelative(10.0f)
-        close()
-        moveTo(5.0f, 10.0f)
-        horizontalLineToRelative(6.0f)
-        verticalLineToRelative(8.0f)
-        lineTo(5.0f, 18.0f)
-        verticalLineToRelative(-8.0f)
-        close()
-        moveTo(10.0f, 4.0f)
-        lineTo(6.0f, 4.0f)
-        lineTo(5.0f, 5.0f)
-        lineTo(2.0f, 5.0f)
-        verticalLineToRelative(2.0f)
-        horizontalLineToRelative(12.0f)
-        lineTo(14.0f, 5.0f)
-        horizontalLineToRelative(-3.0f)
-        close()
-      }
-    }
-    _deleteSweep = built
-    return built
-  }
+  get() = _deleteSweep ?: pocketExtendedIcon("Outlined.DeleteSweep", "M15,16h4v2h-4ZM15,8h7v2h-7ZM15,12h6v2h-6ZM3,18c0,1.1 0.9,2 2,2h6c1.1,0 2,-0.9 2,-2L13,8L3,8v10ZM5,10h6v8L5,18v-8ZM10,4L6,4L5,5L2,5v2h12L14,5h-3Z").also { _deleteSweep = it }
 
 private var _folder: ImageVector? = null
-
 val Icons.Outlined.Folder: ImageVector
-  get() {
-    _folder?.let { return it }
-    val built = materialIcon(name = "Outlined.Folder") {
-      materialPath {
-        moveTo(9.17f, 6.0f)
-        lineToRelative(2.0f, 2.0f)
-        horizontalLineTo(20.0f)
-        verticalLineToRelative(10.0f)
-        horizontalLineTo(4.0f)
-        verticalLineTo(6.0f)
-        horizontalLineToRelative(5.17f)
-        moveTo(10.0f, 4.0f)
-        horizontalLineTo(4.0f)
-        curveToRelative(-1.1f, 0.0f, -1.99f, 0.9f, -1.99f, 2.0f)
-        lineTo(2.0f, 18.0f)
-        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
-        horizontalLineToRelative(16.0f)
-        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-        verticalLineTo(8.0f)
-        curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
-        horizontalLineToRelative(-8.0f)
-        lineToRelative(-2.0f, -2.0f)
-        close()
-      }
-    }
-    _folder = built
-    return built
-  }
+  get() = _folder ?: pocketExtendedIcon("Outlined.Folder", "M9.17,6l2,2H20v10H4V6h5.17M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2Z").also { _folder = it }
 
 private var _notificationsOff: ImageVector? = null
-
 val Icons.Outlined.NotificationsOff: ImageVector
-  get() {
-    _notificationsOff?.let { return it }
-    val built = materialIcon(name = "Outlined.NotificationsOff") {
-      materialPath {
-        moveTo(12.0f, 22.0f)
-        curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
-        horizontalLineToRelative(-4.0f)
-        curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
-        close()
-        moveTo(12.0f, 6.5f)
-        curveToRelative(2.49f, 0.0f, 4.0f, 2.02f, 4.0f, 4.5f)
-        verticalLineToRelative(0.1f)
-        lineToRelative(2.0f, 2.0f)
-        lineTo(18.0f, 11.0f)
-        curveToRelative(0.0f, -3.07f, -1.63f, -5.64f, -4.5f, -6.32f)
-        lineTo(13.5f, 4.0f)
-        curveToRelative(0.0f, -0.83f, -0.67f, -1.5f, -1.5f, -1.5f)
-        reflectiveCurveToRelative(-1.5f, 0.67f, -1.5f, 1.5f)
-        verticalLineToRelative(0.68f)
-        curveToRelative(-0.24f, 0.06f, -0.47f, 0.15f, -0.69f, 0.23f)
-        lineToRelative(1.64f, 1.64f)
-        curveToRelative(0.18f, -0.02f, 0.36f, -0.05f, 0.55f, -0.05f)
-        close()
-        moveTo(5.41f, 3.35f)
-        lineTo(4.0f, 4.76f)
-        lineToRelative(2.81f, 2.81f)
-        curveTo(6.29f, 8.57f, 6.0f, 9.74f, 6.0f, 11.0f)
-        verticalLineToRelative(5.0f)
-        lineToRelative(-2.0f, 2.0f)
-        verticalLineToRelative(1.0f)
-        horizontalLineToRelative(14.24f)
-        lineToRelative(1.74f, 1.74f)
-        lineToRelative(1.41f, -1.41f)
-        lineTo(5.41f, 3.35f)
-        close()
-        moveTo(16.0f, 17.0f)
-        lineTo(8.0f, 17.0f)
-        verticalLineToRelative(-6.0f)
-        curveToRelative(0.0f, -0.68f, 0.12f, -1.32f, 0.34f, -1.9f)
-        lineTo(16.0f, 16.76f)
-        lineTo(16.0f, 17.0f)
-        close()
-      }
-    }
-    _notificationsOff = built
-    return built
-  }
-
+  get() = _notificationsOff ?: pocketExtendedIcon("Outlined.NotificationsOff", "M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2ZM12,6.5c2.49,0 4,2.02 4,4.5v0.1l2,2L18,11c0,-3.07 -1.63,-5.64 -4.5,-6.32L13.5,4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68c-0.24,0.06 -0.47,0.15 -0.69,0.23l1.64,1.64c0.18,-0.02 0.36,-0.05 0.55,-0.05ZM5.41,3.35L4,4.76l2.81,2.81C6.29,8.57 6,9.74 6,11v5l-2,2v1h14.24l1.74,1.74l1.41,-1.41L5.41,3.35ZM16,17L8,17v-6c0,-0.68 0.12,-1.32 0.34,-1.9L16,16.76L16,17Z").also { _notificationsOff = it }

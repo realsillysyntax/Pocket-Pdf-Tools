@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
       ManagedPdfEntity::class,
       AppNotificationEntity::class,
     ],
-  version = 4,
+  version = 5,
   exportSchema = false,
 )
 abstract class PocketPdfDatabase : RoomDatabase() {
@@ -91,6 +91,29 @@ abstract class PocketPdfDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_4_5: Migration =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE `reward_balances` ADD COLUMN `unifiedCredits` INTEGER NOT NULL DEFAULT 0"
+          )
+          db.execSQL(
+            "ALTER TABLE `reward_balances` ADD COLUMN `welcomeCreditsGranted` INTEGER NOT NULL DEFAULT 0"
+          )
+          db.execSQL(
+            """
+            UPDATE `reward_balances`
+            SET `unifiedCredits` = `batchOcrCredits` + `batchConversionCredits` + `batchDocumentCredits`,
+                `welcomeCreditsGranted` = CASE
+                  WHEN (`batchOcrCredits` + `batchConversionCredits` + `batchDocumentCredits`) > 0
+                    OR EXISTS(SELECT 1 FROM `reward_transactions`) THEN 1
+                  ELSE 0
+                END
+            """.trimIndent()
+          )
+        }
+      }
+
     fun getInstance(context: Context): PocketPdfDatabase {
       return instance
         ?: synchronized(this) {
@@ -100,7 +123,7 @@ abstract class PocketPdfDatabase : RoomDatabase() {
                 PocketPdfDatabase::class.java,
                 "pocket_pdf_tools.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
               .build()
               .also { instance = it }

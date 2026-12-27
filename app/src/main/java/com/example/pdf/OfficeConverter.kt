@@ -9,8 +9,9 @@ import android.net.Uri
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.util.Xml
 import com.example.perf.PdfBoxInitializer
+import com.example.security.OfficeArchiveSecurity
+import com.example.security.UriBoundaryValidator
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -55,10 +56,16 @@ object OfficeConverter {
   }
 
   fun convertDocxToPdf(context: Context, uri: Uri, outputPdf: File) {
+    UriBoundaryValidator.requireExternalImportUri(context, uri)
     PdfBoxInitializer.ensureInitialized(context)
     val rawBytes =
-      context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-        ?: error("Unable to open the selected .docx file.")
+      context.contentResolver.openInputStream(uri)?.use {
+        OfficeArchiveSecurity.readStreamWithLimit(
+          inputStream = it,
+          maxBytes = OfficeArchiveSecurity.MAX_RAW_ARCHIVE_BYTES.toLong(),
+          label = ".docx file",
+        )
+      } ?: error("Unable to open the selected .docx file.")
 
     if (
       rawBytes.size >= 4 &&
@@ -86,14 +93,12 @@ object OfficeConverter {
     }
 
     var documentXmlBytes: ByteArray? = null
-    ZipInputStream(ByteArrayInputStream(rawBytes)).use { zip ->
-      var entry = zip.nextEntry
-      while (entry != null) {
-        if (entry.name == "word/document.xml") {
-          documentXmlBytes = zip.readBytes()
-          break
-        }
-        entry = zip.nextEntry
+    OfficeArchiveSecurity.scanZipEntries(ByteArrayInputStream(rawBytes)) { entry, readBytes ->
+      if (entry.name == "word/document.xml") {
+        documentXmlBytes = readBytes()
+        false
+      } else {
+        true
       }
     }
 
@@ -108,22 +113,26 @@ object OfficeConverter {
   }
 
   fun convertPptxToPdf(context: Context, uri: Uri, outputPdf: File) {
+    UriBoundaryValidator.requireExternalImportUri(context, uri)
     PdfBoxInitializer.ensureInitialized(context)
+    val rawBytes =
+      context.contentResolver.openInputStream(uri)?.use {
+        OfficeArchiveSecurity.readStreamWithLimit(
+          inputStream = it,
+          maxBytes = OfficeArchiveSecurity.MAX_RAW_ARCHIVE_BYTES.toLong(),
+          label = ".pptx file",
+        )
+      } ?: error("Unable to open the selected .pptx file.")
     val slidesMap = mutableMapOf<Int, ByteArray>()
-    context.contentResolver.openInputStream(uri)?.use { input ->
-      ZipInputStream(input).use { zip ->
-        var entry = zip.nextEntry
-        val regex = Regex("""ppt/slides/slide(\d+)\.xml""")
-        while (entry != null) {
-          val match = regex.matchEntire(entry.name)
-          if (match != null) {
-            val slideNum = match.groupValues[1].toIntOrNull() ?: 0
-            slidesMap[slideNum] = zip.readBytes()
-          }
-          entry = zip.nextEntry
-        }
+    val regex = Regex("""ppt/slides/slide(\d+)\.xml""")
+    OfficeArchiveSecurity.scanZipEntries(ByteArrayInputStream(rawBytes)) { entry, readBytes ->
+      val match = regex.matchEntire(entry.name)
+      if (match != null) {
+        val slideNum = match.groupValues[1].toIntOrNull() ?: 0
+        slidesMap[slideNum] = readBytes()
       }
-    } ?: error("Unable to open the selected .pptx file.")
+      true
+    }
 
     require(slidesMap.isNotEmpty()) { "Selected file is not a valid PowerPoint (.pptx) deck." }
     val sortedSlides = slidesMap.toSortedMap()
@@ -400,9 +409,7 @@ object OfficeConverter {
 
   private fun parseDocxParagraphs(xmlBytes: ByteArray): List<ParsedParagraph> {
     val result = mutableListOf<ParsedParagraph>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
 
     var inParagraph = false
     var inRunProps = false
@@ -539,9 +546,7 @@ object OfficeConverter {
 
   private fun parsePptxSlideLines(xmlBytes: ByteArray): List<String> {
     val result = mutableListOf<String>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
 
     var inPara = false
     val sb = StringBuilder()

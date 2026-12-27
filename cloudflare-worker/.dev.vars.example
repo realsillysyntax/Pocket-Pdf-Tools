@@ -1,0 +1,8 @@
+# Local development secrets for `wrangler dev` (NEVER commit real `.dev.vars` to git)
+# In production, set encrypted Cloudflare Worker secrets using:
+#   npx wrangler secret put SUPPORTKORI_WEBHOOK_SECRET
+SUPPORTKORI_WEBHOOK_SECRET=replace-with-local-test-secret
+
+# Optional: configure only if SupportKori introduces an official REST verification endpoint
+# SUPPORTKORI_API_KEY=replace-with-optional-api-key
+# SUPPORTKORI_VERIFY_API_URL=https://api.supportkori.com/...

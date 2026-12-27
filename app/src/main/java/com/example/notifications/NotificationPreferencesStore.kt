@@ -134,14 +134,23 @@ class NotificationPreferencesStore(
     _state.value = _state.value.copy(lastReminderAtMs = nowMs)
   }
 
+  fun syncWithSystemPermissionState(isSystemGranted: Boolean) {
+    val current = _state.value
+    if (isSystemGranted && current.userDeclinedPermission) {
+      prefs.edit().putBoolean(KEY_USER_DECLINED, false).apply()
+      _state.value = current.copy(userDeclinedPermission = false)
+    }
+  }
+
   fun shouldOfferPostTaskPermissionPrompt(
     requiresRuntimePermission: Boolean,
     isSystemGranted: Boolean,
   ): Boolean {
     if (!requiresRuntimePermission || isSystemGranted) return false
     val s = _state.value
-    // Never nag again if we've already shown the explanation or user declined/denied permission.
-    return !s.hasShownPermissionPrompt && !s.userDeclinedPermission
+    // Never nag automatically if we've already shown the explanation, user declined, or already
+    // launched the OS permission request once. Manual taps in Settings still respect OS rationale.
+    return !s.hasShownPermissionPrompt && !s.userDeclinedPermission && !s.systemPermissionRequested
   }
 
   fun resetForTests() {

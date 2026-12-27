@@ -162,8 +162,36 @@ object NotificationIntentContract {
   const val EXTRA_NOTIFICATION_FILE_PATH = "com.example.notifications.EXTRA_NOTIF_FILE_PATH"
   const val EXTRA_NOTIFICATION_MIME_TYPE = "com.example.notifications.EXTRA_NOTIF_MIME_TYPE"
   const val EXTRA_NOTIFICATION_ACTION_KIND = "com.example.notifications.EXTRA_NOTIF_ACTION_KIND"
+  const val EXTRA_NOTIFICATION_AUTH_TOKEN = "com.example.notifications.EXTRA_NOTIF_AUTH_TOKEN"
   const val ACTION_OPEN_NOTIFICATION_TARGET = "com.example.notifications.ACTION_OPEN_TARGET"
   const val ACTION_MARK_NOTIFICATION_READ = "com.example.notifications.ACTION_MARK_READ"
+
+  private const val PREFS_AUTH_NAME = "pocket_pdf_notif_auth"
+  private const val KEY_AUTH_TOKEN = "internal_intent_auth_token"
+
+  internal fun getOrCreateInternalAuthToken(context: android.content.Context): String {
+    val appCtx = context.applicationContext
+    val prefs = appCtx.getSharedPreferences(PREFS_AUTH_NAME, android.content.Context.MODE_PRIVATE)
+    val existing = prefs.getString(KEY_AUTH_TOKEN, null)
+    if (!existing.isNullOrBlank()) return existing
+    val randomBytes = ByteArray(32)
+    java.security.SecureRandom().nextBytes(randomBytes)
+    val generated = android.util.Base64.encodeToString(
+      randomBytes,
+      android.util.Base64.NO_WRAP or android.util.Base64.URL_SAFE,
+    )
+    prefs.edit().putString(KEY_AUTH_TOKEN, generated).commit()
+    return prefs.getString(KEY_AUTH_TOKEN, generated) ?: generated
+  }
+
+  private fun isValidAuthToken(context: android.content.Context, presented: String?): Boolean {
+    if (presented.isNullOrBlank()) return false
+    val expected = getOrCreateInternalAuthToken(context)
+    return java.security.MessageDigest.isEqual(
+      presented.toByteArray(Charsets.UTF_8),
+      expected.toByteArray(Charsets.UTF_8),
+    )
+  }
 
   fun populateIntent(
     intent: Intent,
@@ -173,6 +201,7 @@ object NotificationIntentContract {
     filePath: String? = null,
     mimeType: String? = null,
     actionKind: String? = null,
+    context: android.content.Context? = null,
   ): Intent =
     intent.apply {
       action = ACTION_OPEN_NOTIFICATION_TARGET
@@ -190,25 +219,52 @@ object NotificationIntentContract {
       if (!actionKind.isNullOrBlank()) {
         putExtra(EXTRA_NOTIFICATION_ACTION_KIND, actionKind)
       }
+      if (context != null) {
+        putExtra(EXTRA_NOTIFICATION_AUTH_TOKEN, getOrCreateInternalAuthToken(context))
+      }
       addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 
-  fun parseIntent(intent: Intent?): NotificationDeepLink? {
+  fun parseIntent(intent: Intent?, context: android.content.Context): NotificationDeepLink? {
     if (intent == null) return null
-    val hasExtra =
+    val hasInternalExtra =
       intent.hasExtra(EXTRA_NOTIFICATION_TARGET) ||
         intent.hasExtra(EXTRA_NOTIFICATION_DB_ID) ||
+        intent.hasExtra(EXTRA_NOTIFICATION_PDF_ID) ||
+        intent.hasExtra(EXTRA_NOTIFICATION_FILE_PATH) ||
+        intent.hasExtra(EXTRA_NOTIFICATION_MIME_TYPE) ||
+        intent.hasExtra(EXTRA_NOTIFICATION_ACTION_KIND) ||
         intent.action == ACTION_OPEN_NOTIFICATION_TARGET
-    if (!hasExtra) return null
-    val dbId = intent.getLongExtra(EXTRA_NOTIFICATION_DB_ID, -1L)
-    val target = NotificationDestinationType.fromId(intent.getStringExtra(EXTRA_NOTIFICATION_TARGET))
-    val pdfId = intent.getLongExtra(EXTRA_NOTIFICATION_PDF_ID, -1L).takeIf { it > 0L }
-    val actionKind = intent.getStringExtra(EXTRA_NOTIFICATION_ACTION_KIND)
+    if (hasInternalExtra) {
+      if (!isValidAuthToken(context, intent.getStringExtra(EXTRA_NOTIFICATION_AUTH_TOKEN))) {
+        return null
+      }
+      val dbId = intent.getLongExtra(EXTRA_NOTIFICATION_DB_ID, -1L)
+      val target = NotificationDestinationType.fromId(intent.getStringExtra(EXTRA_NOTIFICATION_TARGET))
+      val pdfId = intent.getLongExtra(EXTRA_NOTIFICATION_PDF_ID, -1L).takeIf { it > 0L }
+      val actionKind = intent.getStringExtra(EXTRA_NOTIFICATION_ACTION_KIND)
+      return NotificationDeepLink(
+        notificationId = dbId,
+        destinationType = target,
+        pdfId = pdfId,
+        actionKind = actionKind,
+      )
+    }
+
+    // Background FCM notification tap (launched via MAIN/LAUNCHER intent with FCM data extras)
+    val isFcmLaunch =
+      intent.hasExtra(EXTRA_FCM_MESSAGE_ID) || intent.hasExtra(EXTRA_FCM_FROM)
+    val rawRemoteDest =
+      intent.getStringExtra(EXTRA_FCM_DESTINATION)
+        ?: intent.getStringExtra(EXTRA_FCM_DESTINATION_TYPE)
+    if (!isFcmLaunch || rawRemoteDest.isNullOrBlank()) {
+      return null
+    }
     return NotificationDeepLink(
-      notificationId = dbId,
-      destinationType = target,
-      pdfId = pdfId,
-      actionKind = actionKind,
+      notificationId = -1L,
+      destinationType = FcmMessageHandler.parseSafeDestination(rawRemoteDest),
+      pdfId = null,
+      actionKind = "fcm_tap",
     )
   }
 
@@ -219,7 +275,17 @@ object NotificationIntentContract {
     intent?.removeExtra(EXTRA_NOTIFICATION_FILE_PATH)
     intent?.removeExtra(EXTRA_NOTIFICATION_MIME_TYPE)
     intent?.removeExtra(EXTRA_NOTIFICATION_ACTION_KIND)
+    intent?.removeExtra(EXTRA_NOTIFICATION_AUTH_TOKEN)
+    intent?.removeExtra(EXTRA_FCM_DESTINATION)
+    intent?.removeExtra(EXTRA_FCM_DESTINATION_TYPE)
+    intent?.removeExtra(EXTRA_FCM_MESSAGE_ID)
+    intent?.removeExtra(EXTRA_FCM_FROM)
   }
+
+  private const val EXTRA_FCM_MESSAGE_ID = "google.message_id"
+  private const val EXTRA_FCM_FROM = "from"
+  private const val EXTRA_FCM_DESTINATION = "destination"
+  private const val EXTRA_FCM_DESTINATION_TYPE = "destination_type"
 }
 
 fun formatNotificationTimestamp(

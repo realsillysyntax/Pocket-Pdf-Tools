@@ -136,9 +136,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.example.ads.CreditCostConfig
+import com.example.ads.CreditFeature
+import com.example.ads.CreditReservationResult
 import com.example.ads.DailyAllowanceManager
-import com.example.ads.OnlineFeatureQuota
-import com.example.ads.QuotaConsumeResult
 import com.example.data.ManagedPdfEntity
 import com.example.pdf.AiSignatureEngine
 import com.example.pdf.DocumentSignatureAnalysis
@@ -163,7 +164,9 @@ import com.example.ui.theme.SketchCard
 import com.example.ui.theme.rememberPrefersReducedMotion
 import java.io.File
 import kotlin.math.hypot
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val SignatureInkPresets =
   listOf(
@@ -188,8 +191,11 @@ fun AiSmartSignatureScreen(
   val scope = rememberCoroutineScope()
   val reducedMotion = rememberPrefersReducedMotion()
   val allowanceManager = remember(context) { DailyAllowanceManager(context.applicationContext) }
-  var sigQuotaSnapshot by remember {
-    mutableStateOf(allowanceManager.getSnapshot(OnlineFeatureQuota.AI_SMART_SIGNATURE))
+  val sigCreditCost =
+    remember(context) { CreditCostConfig.costFor(CreditFeature.AI_SMART_SIGNATURE, context) }
+  var unifiedCredits by remember { mutableIntStateOf(0) }
+  LaunchedEffect(Unit) {
+    unifiedCredits = runCatching { allowanceManager.getUnifiedCredits() }.getOrDefault(0)
   }
 
   // Stage: 0 = Create/Choose Signature, 1 = AI Analyze & Live Preview
@@ -307,6 +313,7 @@ fun AiSmartSignatureScreen(
   }
 
   fun runAiDocumentAnalysis() {
+    if (isAnalyzing) return
     val bmp = pageBitmap
     if (bmp == null) {
       aiError = "Page is still loading. Please wait."
@@ -320,16 +327,33 @@ fun AiSmartSignatureScreen(
       showAiConsentDialog = true
       return
     }
-    val consume = allowanceManager.consumeOnAccepted(OnlineFeatureQuota.AI_SMART_SIGNATURE)
-    sigQuotaSnapshot = allowanceManager.getSnapshot(OnlineFeatureQuota.AI_SMART_SIGNATURE)
-    if (consume == QuotaConsumeResult.INSUFFICIENT_QUOTA) {
-      aiError =
-        "Today's 10 free AI Smart Signature analyses are finished and you have 0 saved credits. Visit the Rewards Center on Home to earn optional credits, or place & style manually."
-      return
-    }
     aiError = null
     isAnalyzing = true
     scope.launch {
+      val operationId = "aisig_${java.util.UUID.randomUUID()}"
+      var creditReserved = false
+      when (
+        val reservation =
+          allowanceManager.reserveForFeature(CreditFeature.AI_SMART_SIGNATURE, operationId)
+      ) {
+        is CreditReservationResult.InsufficientCredits -> {
+          unifiedCredits = reservation.availableCredits
+          isAnalyzing = false
+          aiError =
+            "Not enough credits (${reservation.availableCredits} available, ${reservation.requiredCredits} required). Open Rewards Center to earn free credits, or place & style manually."
+          return@launch
+        }
+        is CreditReservationResult.DuplicatePrevented -> {
+          unifiedCredits = reservation.remainingCredits
+          isAnalyzing = false
+          return@launch
+        }
+        is CreditReservationResult.Reserved -> {
+          unifiedCredits = reservation.remainingCredits
+          creditReserved = true
+        }
+      }
+
       runCatching {
         AiSignatureEngine.analyzeDocumentPageWithAi(bmp)
       }.onSuccess { result ->
@@ -354,7 +378,18 @@ fun AiSmartSignatureScreen(
         }
       }.onFailure { err ->
         isAnalyzing = false
-        aiError = "AI analysis unavailable (${err.message ?: "network error"}). You can still place & style manually."
+        if (creditReserved) {
+          withContext(NonCancellable) {
+            runCatching { allowanceManager.refundForFeature(CreditFeature.AI_SMART_SIGNATURE, operationId) }
+            unifiedCredits = runCatching { allowanceManager.getUnifiedCredits() }.getOrDefault(unifiedCredits)
+          }
+        }
+        aiError =
+          if (creditReserved) {
+            "AI analysis unavailable (${err.message ?: "network error"}). Credits refunded to your wallet."
+          } else {
+            "AI analysis unavailable (${err.message ?: "network error"}). You can still place & style manually."
+          }
       }
     }
   }
@@ -765,7 +800,7 @@ fun AiSmartSignatureScreen(
               enabled = !isAnalyzing && pageBitmap != null,
               actionState = if (isAnalyzing) AnimatedActionState.LOADING else AnimatedActionState.IDLE,
               idleIcon = Icons.Rounded.AutoAwesome,
-              text = "AI Analyze (${sigQuotaSnapshot.freeRemainingToday}/${sigQuotaSnapshot.dailyLimit})",
+              text = "AI Analyze ($sigCreditCost cr)",
               loadingText = "Analyzing…",
               modifier = Modifier.testTag("ai_sig_analyze_button"),
             )
@@ -1317,7 +1352,8 @@ fun AiSmartSignatureScreen(
                 runCatching {
                   val sourceFile = File(pdf.filePath)
                   val baseName = pdf.displayName.removeSuffix(".pdf")
-                  val outFile = File(context.cacheDir, "${baseName}_Signed_${System.currentTimeMillis()}.pdf")
+                  val signedDir = File(context.cacheDir, "signed_exports").apply { mkdirs() }
+                  val outFile = File(signedDir, "${baseName}_Signed_${System.currentTimeMillis()}.pdf")
                   AiSignatureEngine.applySmartSignaturesToCopy(
                     sourcePdf = sourceFile,
                     outputPdf = outFile,

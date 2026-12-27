@@ -2,6 +2,7 @@ package com.example.pdf
 
 import android.content.Context
 import android.net.Uri
+import com.example.security.UriBoundaryValidator
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -130,12 +131,16 @@ class OcrProjectRepository(private val context: Context) {
     imagesDir: File,
     index: Int,
   ): String? {
-    // Already stored in this project's private images directory
-    if (uri.scheme == "file") {
+    // Already stored in this project's private images directory (canonical containment check)
+    if (uri.scheme.equals("file", ignoreCase = true)) {
       val existing = uri.path?.let(::File)
-      if (existing != null && existing.exists() && existing.parentFile?.absolutePath == imagesDir.absolutePath) {
-        return existing.absolutePath
+      if (existing != null && existing.exists() && UriBoundaryValidator.isWithinDirectory(existing, imagesDir)) {
+        return UriBoundaryValidator.resolveCanonicalFile(existing).absolutePath
       }
+    }
+
+    if (UriBoundaryValidator.isPrivateInternalFileUri(context, uri)) {
+      return null
     }
 
     val destFile = File(imagesDir, "photo_${index + 1}_${UUID.randomUUID().toString().take(6)}.img")
@@ -151,15 +156,6 @@ class OcrProjectRepository(private val context: Context) {
       return destFile.absolutePath
     }
 
-    if (uri.scheme == "file") {
-      val srcFile = uri.path?.let(::File)
-      if (srcFile != null && srcFile.exists()) {
-        runCatching {
-          srcFile.copyTo(destFile, overwrite = true)
-          return destFile.absolutePath
-        }
-      }
-    }
     destFile.delete()
     return null
   }

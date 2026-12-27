@@ -22,6 +22,9 @@ interface RewardDao {
   @Query("SELECT * FROM reward_transactions ORDER BY grantedAtEpochMs DESC")
   fun observeTransactions(): Flow<List<RewardTransactionEntity>>
 
+  @Query("SELECT COUNT(*) FROM reward_transactions")
+  suspend fun countAllTransactions(): Int
+
   @Query("SELECT COUNT(*) FROM reward_transactions WHERE sessionNonce = :nonce")
   suspend fun countByNonce(nonce: String): Int
 
@@ -29,11 +32,97 @@ interface RewardDao {
   suspend fun insertTransaction(transaction: RewardTransactionEntity): Long
 
   @Transaction
+  suspend fun ensureUnifiedWalletInitialized(
+    legacySharedPrefsCredits: Int,
+    welcomeCreditsAmount: Int,
+    nowMs: Long,
+  ): RewardBalanceEntity {
+    val existing = getBalance()
+    val txCount = countAllTransactions()
+
+    // Fold any legacy Room columns if unifiedCredits is 0 while legacy columns hold balance
+    val legacyRoomSum =
+      if (existing != null) {
+        (existing.batchOcrCredits + existing.batchConversionCredits + existing.batchDocumentCredits)
+          .coerceAtLeast(0)
+      } else {
+        0
+      }
+
+    var baseCredits =
+      when {
+        existing == null -> 0
+        existing.unifiedCredits > 0 -> existing.unifiedCredits
+        else -> legacyRoomSum
+      }
+
+    var welcomeAlreadyGranted =
+      existing?.welcomeCreditsGranted == true ||
+        baseCredits > 0 ||
+        txCount > 0 ||
+        countByNonce(WELCOME_NONCE) > 0
+
+    // Fold legacy SharedPreferences saved credits at most once
+    if (legacySharedPrefsCredits > 0 && countByNonce(LEGACY_PREFS_MIGRATION_NONCE) == 0) {
+      val migTx =
+        RewardTransactionEntity(
+          transactionId = "tx_legacy_prefs_migration",
+          sessionNonce = LEGACY_PREFS_MIGRATION_NONCE,
+          rewardTypeId = "LEGACY_MIGRATION",
+          rewardTitle = "Migrated Saved Credits",
+          deltaAmount = legacySharedPrefsCredits,
+          adUnitId = "internal",
+          isTestMode = false,
+          sdkRewardType = "migration",
+          sdkRewardAmount = legacySharedPrefsCredits,
+          verificationStatus = "MIGRATED_EXISTING_CREDITS",
+          grantedAtEpochMs = nowMs,
+        )
+      if (insertTransaction(migTx) != -1L) {
+        baseCredits += legacySharedPrefsCredits
+        welcomeAlreadyGranted = true
+      }
+    }
+
+    // Grant 200 Welcome Credits ONCE only for genuinely new eligible users
+    if (!welcomeAlreadyGranted && welcomeCreditsAmount > 0) {
+      val welcomeTx =
+        RewardTransactionEntity(
+          transactionId = "tx_welcome_credits_v1",
+          sessionNonce = WELCOME_NONCE,
+          rewardTypeId = "WELCOME_CREDITS",
+          rewardTitle = "Welcome Credits",
+          deltaAmount = welcomeCreditsAmount,
+          adUnitId = "internal",
+          isTestMode = false,
+          sdkRewardType = "welcome_bonus",
+          sdkRewardAmount = welcomeCreditsAmount,
+          verificationStatus = "WELCOME_BONUS_ONCE",
+          grantedAtEpochMs = nowMs,
+        )
+      if (insertTransaction(welcomeTx) != -1L) {
+        baseCredits += welcomeCreditsAmount
+        welcomeAlreadyGranted = true
+      }
+    }
+
+    val updated =
+      (existing ?: RewardBalanceEntity(id = 1)).copy(
+        unifiedCredits = baseCredits.coerceAtLeast(0),
+        welcomeCreditsGranted = welcomeAlreadyGranted,
+        updatedAtMs = if (existing == null) nowMs else existing.updatedAtMs,
+      )
+    if (existing == null || existing != updated) {
+      upsertBalance(updated)
+    }
+    return updated
+  }
+
+  @Transaction
   suspend fun grantRewardAtomically(
     transaction: RewardTransactionEntity,
     rewardTypeId: String,
     grantAmount: Int,
-    passDurationMs: Long?,
     nowMs: Long,
   ): Boolean {
     if (countByNonce(transaction.sessionNonce) > 0) {
@@ -44,74 +133,141 @@ interface RewardDao {
       return false
     }
     val current = getBalance() ?: RewardBalanceEntity(id = 1)
+    // Theme unlocks stay permanent in ThemeFontPrefs without modifying wallet credits
+    val isThemeUnlock = rewardTypeId.startsWith("THEME_")
+    val currentUnified =
+      if (current.unifiedCredits > 0 || current.welcomeCreditsGranted) current.unifiedCredits
+      else (current.batchOcrCredits + current.batchConversionCredits + current.batchDocumentCredits)
+
     val updated =
-      when (rewardTypeId) {
-        "BATCH_OCR" ->
-          current.copy(
-            batchOcrCredits = current.batchOcrCredits + grantAmount,
-            updatedAtMs = nowMs,
-          )
-        "BATCH_CONVERSION" ->
-          current.copy(
-            batchConversionCredits = current.batchConversionCredits + grantAmount,
-            updatedAtMs = nowMs,
-          )
-        "BATCH_DOCUMENT" ->
-          current.copy(
-            batchDocumentCredits = current.batchDocumentCredits + grantAmount,
-            updatedAtMs = nowMs,
-          )
-        "ADVANCED_BATCH_PASS" -> {
-          val baseTime = maxOf(current.advancedPassExpiresAtMs, nowMs)
-          current.copy(
-            advancedPassExpiresAtMs = baseTime + (passDurationMs ?: 86_400_000L),
-            updatedAtMs = nowMs,
-          )
-        }
-        else -> current
+      if (isThemeUnlock) {
+        current.copy(updatedAtMs = nowMs)
+      } else {
+        current.copy(
+          unifiedCredits = (currentUnified + grantAmount).coerceAtLeast(0),
+          welcomeCreditsGranted = true,
+          updatedAtMs = nowMs,
+        )
       }
     upsertBalance(updated)
     return true
   }
 
+  /**
+   * Atomically deducts [cost] from the unified wallet with operationId idempotency
+   * to prevent duplicate deductions from repeated taps.
+   * Returns:
+   *  1 = reserved & deducted
+   *  0 = duplicate operationId prevented
+   * -1 = insufficient credits
+   */
   @Transaction
-  suspend fun consumeCreditAtomically(rewardTypeId: String, nowMs: Long): Boolean {
-    val current = getBalance() ?: return false
-    return when (rewardTypeId) {
-      "BATCH_OCR" -> {
-        if (current.batchOcrCredits <= 0) false
-        else {
-          upsertBalance(current.copy(batchOcrCredits = current.batchOcrCredits - 1, updatedAtMs = nowMs))
-          true
-        }
-      }
-      "BATCH_CONVERSION" -> {
-        if (current.batchConversionCredits <= 0) false
-        else {
-          upsertBalance(
-            current.copy(
-              batchConversionCredits = current.batchConversionCredits - 1,
-              updatedAtMs = nowMs,
-            )
-          )
-          true
-        }
-      }
-      "BATCH_DOCUMENT" -> {
-        if (current.batchDocumentCredits <= 0) false
-        else {
-          upsertBalance(
-            current.copy(
-              batchDocumentCredits = current.batchDocumentCredits - 1,
-              updatedAtMs = nowMs,
-            )
-          )
-          true
-        }
-      }
-      "ADVANCED_BATCH_PASS" -> current.advancedPassExpiresAtMs > nowMs
-      else -> false
+  suspend fun reserveCreditsAtomically(
+    operationId: String,
+    featureId: String,
+    featureTitle: String,
+    cost: Int,
+    nowMs: Long,
+  ): Int {
+    if (cost <= 0) return 1
+    val chargeNonce = "charge_$operationId"
+    if (countByNonce(chargeNonce) > 0) {
+      return 0
     }
+    val current = getBalance() ?: RewardBalanceEntity(id = 1)
+    val available =
+      if (current.unifiedCredits > 0 || current.welcomeCreditsGranted) current.unifiedCredits
+      else (current.batchOcrCredits + current.batchConversionCredits + current.batchDocumentCredits)
+    if (available < cost) {
+      return -1
+    }
+    val debitTx =
+      RewardTransactionEntity(
+        transactionId = "op_$operationId",
+        sessionNonce = chargeNonce,
+        rewardTypeId = featureId,
+        rewardTitle = featureTitle,
+        deltaAmount = -cost,
+        adUnitId = "wallet_debit",
+        isTestMode = false,
+        sdkRewardType = "wallet_spend",
+        sdkRewardAmount = cost,
+        verificationStatus = "UNIFIED_WALLET_DEBIT",
+        grantedAtEpochMs = nowMs,
+      )
+    if (insertTransaction(debitTx) == -1L) {
+      return 0
+    }
+    upsertBalance(
+      current.copy(
+        unifiedCredits = (available - cost).coerceAtLeast(0),
+        welcomeCreditsGranted = true,
+        updatedAtMs = nowMs,
+      )
+    )
+    return 1
+  }
+
+  /**
+   * Refunds [cost] back to the unified wallet if the operation failed before processing completed.
+   * Guarded by both chargeNonce existence and refundNonce idempotency.
+   */
+  @Transaction
+  suspend fun refundCreditsAtomically(
+    operationId: String,
+    featureId: String,
+    featureTitle: String,
+    cost: Int,
+    nowMs: Long,
+  ): Boolean {
+    if (cost <= 0) return false
+    val chargeNonce = "charge_$operationId"
+    val refundNonce = "refund_$operationId"
+    if (countByNonce(chargeNonce) == 0 || countByNonce(refundNonce) > 0) {
+      return false
+    }
+    val refundTx =
+      RewardTransactionEntity(
+        transactionId = "rf_$operationId",
+        sessionNonce = refundNonce,
+        rewardTypeId = featureId,
+        rewardTitle = "Refund: $featureTitle",
+        deltaAmount = cost,
+        adUnitId = "wallet_refund",
+        isTestMode = false,
+        sdkRewardType = "wallet_refund",
+        sdkRewardAmount = cost,
+        verificationStatus = "PRE_PROCESSING_REFUND",
+        grantedAtEpochMs = nowMs,
+      )
+    if (insertTransaction(refundTx) == -1L) {
+      return false
+    }
+    val current = getBalance() ?: RewardBalanceEntity(id = 1)
+    upsertBalance(
+      current.copy(
+        unifiedCredits = (current.unifiedCredits + cost).coerceAtLeast(0),
+        updatedAtMs = nowMs,
+      )
+    )
+    return true
+  }
+
+  @Transaction
+  suspend fun consumeCreditAtomically(cost: Int, featureId: String, nowMs: Long): Boolean {
+    val opId = "${featureId}_${nowMs}_${java.util.UUID.randomUUID().toString().take(8)}"
+    return reserveCreditsAtomically(
+      operationId = opId,
+      featureId = featureId,
+      featureTitle = featureId,
+      cost = cost,
+      nowMs = nowMs,
+    ) == 1
+  }
+
+  companion object {
+    const val WELCOME_NONCE = "welcome_credits_once_v1"
+    const val LEGACY_PREFS_MIGRATION_NONCE = "legacy_prefs_credits_migration_v1"
   }
 }
 
@@ -119,6 +275,9 @@ interface RewardDao {
 interface ManagedPdfDao {
   @Query("SELECT * FROM managed_pdfs ORDER BY modifiedAtMs DESC")
   fun observeAllPdfs(): Flow<List<ManagedPdfEntity>>
+
+  @Query("SELECT * FROM managed_pdfs ORDER BY modifiedAtMs DESC")
+  suspend fun getAllPdfsSnapshot(): List<ManagedPdfEntity>
 
   @Query("SELECT * FROM managed_pdfs WHERE id = :id")
   suspend fun getPdfById(id: Long): ManagedPdfEntity?

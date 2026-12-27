@@ -229,6 +229,7 @@ object AiSignatureEngine {
     removeBackground: Boolean = true,
   ): Bitmap =
     withContext(Dispatchers.IO) {
+      com.example.security.UriBoundaryValidator.requireExternalImportUri(context, uri)
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
       var sample = 1

@@ -756,7 +756,7 @@ fun ContextualToolControlsStrip(
             }
             Text("${defaultTextSizeSp.toInt()}sp", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
             PocketBounceIconButton(
-              onClick = { onDefaultTextSize((defaultTextSizeSp + 2f).coerceAtMost(40f)) },
+              onClick = { onDefaultTextSize((defaultTextSizeSp + 2f).coerceAtMost(72f)) },
               modifier = Modifier.size(48.dp).testTag("ctx_text_size_up"),
             ) {
               Icon(Icons.Rounded.Add, contentDescription = "Larger default text")

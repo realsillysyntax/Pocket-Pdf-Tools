@@ -570,9 +570,9 @@ fun BookScannerStudioScreen(
                 Text(
                   text =
                     if (willUseOnline) {
-                      "Online AI OCR (${if (isOnline) "Connected" else "Offline — connect to run"}): supports Bangla, Arabic RTL, Urdu RTL, mixed scripts, headings & uncertain-word detection."
+                      "Online AI OCR (${if (isOnline) "Uses wallet credits" else "Offline — connect to run"}): supports Bangla, Arabic RTL, Urdu RTL, mixed scripts, headings & uncertain-word detection."
                     } else {
-                      "On-Device English OCR: runs 100% offline using on-device ML Kit. Bangla/non-English scripts require Online Multilingual mode."
+                      "On-Device English OCR: runs 100% free & offline using on-device ML Kit. Bangla/non-English scripts require Online Multilingual mode."
                     },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,

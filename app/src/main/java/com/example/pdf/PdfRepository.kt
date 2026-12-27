@@ -27,7 +27,25 @@ class PdfRepository(
 
   suspend fun importPdf(uri: Uri): ManagedPdfEntity {
     val (file, _) = pdfEngine.importPdfFromUri(uri)
-    return registerFile(file)
+    return registerDocumentFile(
+      file = file,
+      format = com.example.document.DocumentFormat.PDF,
+      sourceUriString = uri.toString(),
+    )
+  }
+
+  suspend fun ensureDocumentFileAvailable(doc: ManagedPdfEntity): ManagedPdfEntity? {
+    val localFile = File(doc.filePath)
+    if (localFile.exists() && localFile.canRead()) {
+      return doc
+    }
+    val rawUri = doc.sourceUriString?.takeIf { it.isNotBlank() } ?: return null
+    val parsedUri = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return null
+    val restored = pdfEngine.rehydrateFileFromUriIfAccessible(parsedUri, localFile)
+    if (!restored || !localFile.exists()) {
+      return null
+    }
+    return refreshDocumentFileStats(doc)
   }
 
   suspend fun createBlankNotePdf(title: String, body: String): ManagedPdfEntity {

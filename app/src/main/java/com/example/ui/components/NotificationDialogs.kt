@@ -11,11 +11,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +41,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.notifications.NotificationPermissionStatus
@@ -268,12 +267,115 @@ fun NotificationSettingsSection(
   onRequestEnablePermission: () -> Unit,
   onOpenAndroidSettings: () -> Unit,
   modifier: Modifier = Modifier,
+  compact: Boolean = false,
 ) {
+  val canShowEnableButton = permissionStatus.canRequestRuntimePermission
+
+  val statusTitle =
+    if (permissionStatus.canPostSystemNotifications) "Android Notifications Enabled"
+    else "Android Notifications Off"
+
+  val statusSubtitle =
+    when {
+      permissionStatus.canPostSystemNotifications ->
+        if (compact) "Task completion and update alerts appear in Android's notification shade."
+        else "Local PDF task alerts and updates appear in Android's notification shade even when the app is closed."
+      permissionStatus.canRequestRuntimePermission && permissionStatus.shouldShowRationale ->
+        "Permission was denied earlier. Tap Enable Notifications to receive alerts for finished PDF tasks and updates."
+      permissionStatus.canRequestRuntimePermission ->
+        "Allow Pocket PDF to notify you when PDF conversions, compression, OCR, exports, and updates finish."
+      permissionStatus.isPermanentlyDenied ->
+        "Notification permission was denied in Android. Open Android Settings to turn notifications on."
+      else ->
+        "System notifications are currently off in Android Settings. Open Android Settings to enable or adjust channels."
+    }
+
   Column(
     modifier = modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    // System Permission Status Card + Shortcut to Android Notification Settings
+    if (compact) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector =
+                  if (permissionStatus.canPostSystemNotifications) Icons.Rounded.CheckCircle
+                  else Icons.Rounded.NotificationsOff,
+                contentDescription = null,
+                tint =
+                  if (permissionStatus.canPostSystemNotifications) DialogIndigoAccent
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = statusTitle,
+                  style = MaterialTheme.typography.bodyMedium,
+                  fontWeight = FontWeight.Medium,
+                )
+                Text(
+                  text = statusSubtitle,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              if (canShowEnableButton) {
+                PocketActionButton(
+                  onClick = onRequestEnablePermission,
+                  text = "Enable Notifications",
+                  idleIcon = Icons.Rounded.NotificationsActive,
+                  colors =
+                    ButtonDefaults.buttonColors(
+                      containerColor = DialogIndigoAccent,
+                      contentColor = Color.White,
+                    ),
+                  modifier = Modifier.weight(1f).testTag("notif_settings_allow_button"),
+                )
+              }
+              PocketOutlinedActionButton(
+                onClick = onOpenAndroidSettings,
+                text = if (canShowEnableButton) "Settings" else "Android Settings",
+                idleIcon = Icons.Rounded.Settings,
+                modifier =
+                  Modifier.let { m -> if (canShowEnableButton) m else m.weight(1f) }
+                    .testTag("notif_open_android_settings_button"),
+              )
+            }
+          }
+          HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            modifier = Modifier.padding(horizontal = 14.dp),
+          )
+          AppUpdateAnnouncementPreferenceRow(
+            enabled = settings.appUpdatesEnabled,
+            onToggle = { onToggleSetting(NotificationSettingGroup.APP_UPDATES, it) },
+            compact = true,
+          )
+        }
+      }
+      return@Column
+    }
+
+    // System Permission Status Card + Enable Notifications / Android Settings actions
     Surface(
       shape = RoundedCornerShape(14.dp),
       color =
@@ -287,8 +389,8 @@ fun NotificationSettingsSection(
         ),
     ) {
       Column(
-        modifier = Modifier.fillMaxWidth().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -304,21 +406,14 @@ fun NotificationSettingsSection(
               else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
           )
-          Column(modifier = Modifier.weight(1f)) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-              text =
-                if (permissionStatus.canPostSystemNotifications) "Android Alerts Allowed"
-                else "Android Alerts Disabled",
+              text = statusTitle,
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text =
-                if (permissionStatus.canPostSystemNotifications) {
-                  "System banners & in-app Notification Center are active."
-                } else {
-                  "In-App Notification Center stays active even when system alerts are off."
-                },
+              text = statusSubtitle,
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -329,13 +424,10 @@ fun NotificationSettingsSection(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          if (!permissionStatus.canPostSystemNotifications &&
-            permissionStatus.requiresRuntimePermission &&
-            !permissionStatus.userDeclined
-          ) {
+          if (canShowEnableButton) {
             PocketActionButton(
               onClick = onRequestEnablePermission,
-              text = "Allow Alerts",
+              text = "Enable Notifications",
               idleIcon = Icons.Rounded.NotificationsActive,
               colors =
                 ButtonDefaults.buttonColors(
@@ -355,104 +447,57 @@ fun NotificationSettingsSection(
       }
     }
 
-    // Independent Category Toggles
+    // Separate topic subscription preference for Pocket PDF announcement channel
     Surface(
-      shape = RoundedCornerShape(16.dp),
+      shape = RoundedCornerShape(14.dp),
       color = MaterialTheme.colorScheme.surfaceContainerLow,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
-      Column(modifier = Modifier.fillMaxWidth()) {
-        NotificationToggleRow(
-          title = "Task Completion Alerts",
-          subtitle = "PDF conversion, compression, OCR & exports",
-          checked = settings.taskCompletionEnabled,
-          onCheckedChange = {
-            onToggleSetting(NotificationSettingGroup.TASK_COMPLETION, it)
-          },
-          tag = "notif_toggle_tasks",
-        )
-        HorizontalDivider(
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-          modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        NotificationToggleRow(
-          title = "App Update Alerts",
-          subtitle = "Play Store updates & ready-to-install notices",
-          checked = settings.appUpdatesEnabled,
-          onCheckedChange = {
-            onToggleSetting(NotificationSettingGroup.APP_UPDATES, it)
-          },
-          tag = "notif_toggle_updates",
-        )
-        HorizontalDivider(
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-          modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        NotificationToggleRow(
-          title = "Reward & Usage Updates",
-          subtitle = "Earned credits & style unlock confirmations",
-          checked = settings.rewardsEnabled,
-          onCheckedChange = {
-            onToggleSetting(NotificationSettingGroup.REWARDS, it)
-          },
-          tag = "notif_toggle_rewards",
-        )
-        HorizontalDivider(
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-          modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        NotificationToggleRow(
-          title = "Helpful Reminders",
-          subtitle = "Infrequent offline PDF tool reminders",
-          checked = settings.remindersEnabled,
-          onCheckedChange = {
-            onToggleSetting(NotificationSettingGroup.REMINDERS, it)
-          },
-          tag = "notif_toggle_reminders",
-        )
-      }
+      AppUpdateAnnouncementPreferenceRow(
+        enabled = settings.appUpdatesEnabled,
+        onToggle = { onToggleSetting(NotificationSettingGroup.APP_UPDATES, it) },
+        compact = false,
+      )
     }
   }
 }
 
 @Composable
-private fun NotificationToggleRow(
-  title: String,
-  subtitle: String,
-  checked: Boolean,
-  onCheckedChange: (Boolean) -> Unit,
-  tag: String,
+private fun AppUpdateAnnouncementPreferenceRow(
+  enabled: Boolean,
+  onToggle: (Boolean) -> Unit,
+  compact: Boolean,
 ) {
   Row(
     modifier =
       Modifier.fillMaxWidth()
-        .heightIn(min = 56.dp)
-        .padding(horizontal = 14.dp, vertical = 8.dp)
-        .semantics(mergeDescendants = true) {},
+        .heightIn(min = 48.dp)
+        .toggleable(
+          value = enabled,
+          role = Role.Switch,
+          onValueChange = onToggle,
+        )
+        .padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 12.dp)
+        .testTag("notif_pref_app_updates_row"),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        fontWeight = FontWeight.SemiBold,
+        text = "App Update Announcements",
+        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall,
+        fontWeight = if (compact) FontWeight.Medium else FontWeight.SemiBold,
       )
       Text(
-        text = subtitle,
+        text = "Subscribe to release & feature announcements (separate from OS popup permission).",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
     Switch(
-      checked = checked,
-      onCheckedChange = onCheckedChange,
-      colors =
-        SwitchDefaults.colors(
-          checkedThumbColor = Color.White,
-          checkedTrackColor = DialogPurpleAccent,
-        ),
-      modifier = Modifier.testTag(tag),
+      checked = enabled,
+      onCheckedChange = null,
+      modifier = Modifier.testTag("notif_pref_app_updates_switch"),
     )
   }
 }

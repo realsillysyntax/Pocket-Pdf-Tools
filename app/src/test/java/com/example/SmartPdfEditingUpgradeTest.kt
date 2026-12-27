@@ -520,7 +520,7 @@ class SmartPdfEditingUpgradeTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("viewer_more_options_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("viewer_select_text_toggle").performClick()
+    composeTestRule.onNodeWithTag("viewer_select_text_toggle").performScrollTo().performClick()
     var tries = 0
     while (tries < 60) {
       ShadowLooper.idleMainLooper()
@@ -606,7 +606,7 @@ class SmartPdfEditingUpgradeTest {
     composeTestRule.onNodeWithTag("viewer_fit_fit_width").performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("viewer_select_text_toggle").performClick()
+    composeTestRule.onNodeWithTag("viewer_select_text_toggle").performScrollTo().performClick()
     for (i in 0..40) {
       ShadowLooper.idleMainLooper()
       Thread.sleep(20)

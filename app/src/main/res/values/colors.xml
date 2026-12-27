@@ -10,4 +10,5 @@
     <color name="dark_night_bg">#FF080B16</color>
     <color name="sketch_paper_light">#FFFBF7EE</color>
     <color name="sketch_pad_dark">#FF080B16</color>
+    <color name="notif_indigo_accent">#FF4F46E5</color>
 </resources>

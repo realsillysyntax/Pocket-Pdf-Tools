@@ -1,18 +1,14 @@
 package com.example.document
 
 import android.content.Context
-import android.util.Xml
-import java.io.ByteArrayInputStream
+import com.example.security.OfficeArchiveSecurity
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
-import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.transform.OutputKeys
-import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 import org.w3c.dom.Element
@@ -30,14 +26,8 @@ object PresentationDocumentEngine {
   }
 
   private fun parsePptx(file: File): ParsedPresentation {
-    val entries = linkedMapOf<String, ByteArray>()
-    ZipInputStream(file.inputStream().buffered()).use { zis ->
-      var entry = zis.nextEntry
-      while (entry != null) {
-        if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-        entry = zis.nextEntry
-      }
-    }
+    val entries =
+      file.inputStream().buffered().use { OfficeArchiveSecurity.readZipEntries(it) }
 
     val slideRegex = Regex("""ppt/slides/slide(\d+)\.xml""")
     val slideEntries =
@@ -98,20 +88,12 @@ object PresentationDocumentEngine {
   }
 
   private fun parseOdp(file: File): ParsedPresentation {
-    val entries = linkedMapOf<String, ByteArray>()
-    ZipInputStream(file.inputStream().buffered()).use { zis ->
-      var entry = zis.nextEntry
-      while (entry != null) {
-        if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-        entry = zis.nextEntry
-      }
-    }
+    val entries =
+      file.inputStream().buffered().use { OfficeArchiveSecurity.readZipEntries(it) }
     val contentXml = entries["content.xml"] ?: error("Corrupted .odp archive: missing content.xml")
 
     val slides = mutableListOf<SlideData>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(contentXml), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(contentXml)
 
     var inPage = false
     var slideNumber = 0
@@ -287,16 +269,12 @@ object PresentationDocumentEngine {
     sourceFile: File,
     destinationFile: File,
   ): DocumentSaveResult {
-    val entries = linkedMapOf<String, ByteArray>()
-    if (sourceFile.exists()) {
-      ZipInputStream(sourceFile.inputStream().buffered()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-          entry = zis.nextEntry
-        }
+    val entries =
+      if (sourceFile.exists()) {
+        sourceFile.inputStream().buffered().use { OfficeArchiveSecurity.readZipEntries(it) }
+      } else {
+        linkedMapOf()
       }
-    }
     for (slide in deck.slides) {
       val path = "ppt/slides/slide${slide.slideNumber}.xml"
       val originalBytes = entries[path]
@@ -322,16 +300,12 @@ object PresentationDocumentEngine {
     sourceFile: File,
     destinationFile: File,
   ): DocumentSaveResult {
-    val entries = linkedMapOf<String, ByteArray>()
-    if (sourceFile.exists()) {
-      ZipInputStream(sourceFile.inputStream().buffered()).use { zis ->
-        var entry = zis.nextEntry
-        while (entry != null) {
-          if (!entry.isDirectory) entries[entry.name] = zis.readBytes()
-          entry = zis.nextEntry
-        }
+    val entries =
+      if (sourceFile.exists()) {
+        sourceFile.inputStream().buffered().use { OfficeArchiveSecurity.readZipEntries(it) }
+      } else {
+        linkedMapOf()
       }
-    }
     val existingContent = entries["content.xml"]
     if (existingContent != null) {
       entries["content.xml"] = patchOdpContentXml(existingContent, deck)
@@ -356,9 +330,7 @@ object PresentationDocumentEngine {
 
   private fun parsePptxSlideElements(slideNum: Int, xmlBytes: ByteArray): List<SlideTextElement> {
     val elements = mutableListOf<SlideTextElement>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
 
     var shapeIdx = -1
     var paraIdx = 0
@@ -440,8 +412,7 @@ object PresentationDocumentEngine {
   }
 
   private fun patchPptxSlideXml(originalXml: ByteArray, slide: SlideData): ByteArray {
-    val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
-    val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(originalXml))
+    val doc = OfficeArchiveSecurity.parseXmlDomSafely(originalXml)
     val pNodes = doc.getElementsByTagName("a:p")
     val nonEmptyParagraphs = mutableListOf<Element>()
     for (i in 0 until pNodes.length) {
@@ -473,7 +444,7 @@ object PresentationDocumentEngine {
     }
 
     val bos = ByteArrayOutputStream()
-    TransformerFactory.newInstance().newTransformer().apply {
+    OfficeArchiveSecurity.newSecureTransformerFactory().newTransformer().apply {
       setOutputProperty(OutputKeys.ENCODING, "UTF-8")
       transform(DOMSource(doc), StreamResult(bos))
     }
@@ -481,8 +452,7 @@ object PresentationDocumentEngine {
   }
 
   private fun patchOdpContentXml(originalXml: ByteArray, deck: ParsedPresentation): ByteArray {
-    val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
-    val doc = factory.newDocumentBuilder().parse(ByteArrayInputStream(originalXml))
+    val doc = OfficeArchiveSecurity.parseXmlDomSafely(originalXml)
     val pageNodes = doc.getElementsByTagName("draw:page")
     for (i in 0 until minOf(pageNodes.length, deck.slides.size)) {
       val pageEl = pageNodes.item(i) as? Element ?: continue
@@ -498,7 +468,7 @@ object PresentationDocumentEngine {
       }
     }
     val bos = ByteArrayOutputStream()
-    TransformerFactory.newInstance().newTransformer().apply {
+    OfficeArchiveSecurity.newSecureTransformerFactory().newTransformer().apply {
       setOutputProperty(OutputKeys.ENCODING, "UTF-8")
       transform(DOMSource(doc), StreamResult(bos))
     }
@@ -523,9 +493,7 @@ object PresentationDocumentEngine {
 
   private fun parseRels(xmlBytes: ByteArray): Map<String, String> {
     val map = mutableMapOf<String, String>()
-    val parser = Xml.newPullParser()
-    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-    parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
+    val parser = OfficeArchiveSecurity.newSafePullParser(xmlBytes)
     var event = parser.eventType
     while (event != XmlPullParser.END_DOCUMENT) {
       if (event == XmlPullParser.START_TAG && parser.name == "Relationship") {

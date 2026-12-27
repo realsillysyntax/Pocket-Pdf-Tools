@@ -292,18 +292,27 @@ object FontLibraryManager {
    * via SHA-256 so existing identical fonts are reused without creating duplicates.
    */
   fun importCustomFontFromUri(context: Context, uri: Uri): FontImportResult {
+    try {
+      com.example.security.UriBoundaryValidator.requireExternalImportUri(context, uri)
+    } catch (sec: SecurityException) {
+      return FontImportResult.Error(sec.message ?: "Access to internal app storage is blocked.")
+    }
     val resolver = context.contentResolver
     val displayFileName = resolveDisplayName(context, uri) ?: "CustomFont.ttf"
     val bytes =
-      runCatching {
+      try {
         resolver.openInputStream(uri)?.use { stream ->
-          val data = stream.readBytes()
-          if (data.size > MAX_FONT_BYTES) {
-            return FontImportResult.Error("Font file is too large (max 20 MB).")
-          }
-          data
+          com.example.security.OfficeArchiveSecurity.readStreamWithLimit(
+            stream,
+            MAX_FONT_BYTES.toLong(),
+            "font file",
+          )
         }
-      }.getOrNull()
+      } catch (_: com.example.security.OfficeArchiveSecurity.UnsafeArchiveException) {
+        return FontImportResult.Error("Font file is too large (max 20 MB).")
+      } catch (_: Throwable) {
+        null
+      }
         ?: return FontImportResult.Error("Could not read selected font file.")
 
     return importCustomFontBytes(context, bytes, displayFileName)
