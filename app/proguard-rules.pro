@@ -1,5 +1,9 @@
 # Pocket PDF ProGuard / R8 Keep Rules
 
+# Prevent multi-pass interprocedural R8 optimization timeouts during release AAB bundling
+# while preserving dead-code shrinking, resource shrinking, and obfuscation.
+-dontoptimize
+
 # Preserve source/line numbers cleanly for crash retracing via mapping.txt without leaking filenames
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
